@@ -1,4 +1,4 @@
-# <img src=".github/assets/cuppy.gif" width="40" height="40" alt=""> Cuppy
+# <img src=".github/assets/cuppy.gif" width="48" height="48" align="left" alt=""> Cuppy
 
 Find out what’s keeping your monitor on. Cuppy puts an espresso cup in the Windows system tray. When a program or driver asks Windows to keep the display awake, the cup starts steaming. Double-click it to see who made the request. Cuppy leaves your power settings and the programs it reports alone.
 
@@ -20,7 +20,7 @@ Once the reader is reporting, the cup shows one of three states.
 | :---: | --- | --- |
 | <img src=".github/assets/cup-cold.png" width="40" height="40" alt=""> | **Cold** · dark grey square | Windows reports no display request. At least 10 seconds have passed since the last mouse or keyboard input. |
 | <img src=".github/assets/cup-warm.png" width="40" height="40" alt=""> | **Warm** · red square, one wisp | Recent input restarted the screen timer. The wisp lasts 10 seconds. |
-| <img src=".github/assets/cup-steaming.png" width="40" height="40" alt=""> | **Steaming** · red square, three moving wisps | A `DISPLAY` request is active. The cup keeps steaming even if you just moved the mouse. |
+| <img src=".github/assets/cup-steaming.gif" width="40" height="40" alt=""> | **Steaming** · red square, three moving wisps | A `DISPLAY` request is active. The cup keeps steaming even if you just moved the mouse. |
 
 Hover over a steaming cup to see how long the display has been held awake. When the cup is warm or cold, the tip shows when the screensaver and monitor-off timers are due, if enabled.
 

@@ -104,15 +104,15 @@ foreach ( $size in 16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 128, 192,
 }
 
 function Assert-CuppyReadmeTransparency {
-	param([Drawing.Bitmap] $Bitmap)
+	param([Drawing.Bitmap] $Bitmap, [int] $Side = $Bitmap.Width, [int] $Left = 0, [int] $Top = 0)
 
 	# Sample the open area beside the steam, the handle hole and the porcelain
 	# in the same 64-unit coordinates as the tray drawing.
-	$scale = $Bitmap.Width / 64.0
+	$scale = $Side / 64.0
 
-	if ( $Bitmap.GetPixel( [int](54 * $scale), [int](10 * $scale) ).A -ne 0 -or
-		$Bitmap.GetPixel( [int](50.6 * $scale), [int](35.1 * $scale) ).A -ne 0 -or
-		$Bitmap.GetPixel( [int](12 * $scale), [int](34 * $scale) ).A -ne 255 ) {
+	if ( $Bitmap.GetPixel( $Left + [int](54 * $scale), $Top + [int](10 * $scale) ).A -ne 0 -or
+		$Bitmap.GetPixel( $Left + [int](50.6 * $scale), $Top + [int](35.1 * $scale) ).A -ne 0 -or
+		$Bitmap.GetPixel( $Left + [int](12 * $scale), $Top + [int](34 * $scale) ).A -ne 255 ) {
 		throw 'The README cup must have a transparent background and handle opening with solid porcelain.'
 	}
 }
@@ -129,71 +129,91 @@ foreach ( $state in 'cold', 'warm', 'steaming' ) {
 	}
 }
 
-$gif  = [Drawing.Image]::FromFile( (Join-Path $readme 'cuppy.gif') )
-$hash = [Security.Cryptography.SHA256]::Create()
+function Assert-CuppyReadmeAnimation {
+	param([string] $Name, [int] $Size, [int] $BodyTop)
 
-try {
-	$time  = [Drawing.Imaging.FrameDimension]::Time
-	$count = $gif.GetFrameCount( $time )
+	$gif  = [Drawing.Image]::FromFile( (Join-Path $readme $Name) )
+	$hash = [Security.Cryptography.SHA256]::Create()
 
-	if ( $count -ne 8 -or [BitConverter]::ToUInt16( $gif.GetPropertyItem( 0x5101 ).Value, 0 ) -ne 0 ) {
-		throw 'Expected an eight-frame loop.'
-	}
+	try {
+		$time  = [Drawing.Imaging.FrameDimension]::Time
+		$count = $gif.GetFrameCount( $time )
 
-	$delays   = $gif.GetPropertyItem( 0x5100 ).Value
-	$seen     = @()
-	$bodyHash = $null
-
-	# The steam overlaps the top of the rim through row 89 at 256 px.
-	$bodyTop = 90
-
-	foreach ( $phase in 0..7 ) {
-		[void] $gif.SelectActiveFrame( $time, $phase )
-
-		if ( [BitConverter]::ToInt32( $delays, 4 * $phase ) -ne 16 ) {
-			throw 'README animation timing differs from the tray.'
+		if ( $count -ne 8 -or [BitConverter]::ToUInt16( $gif.GetPropertyItem( 0x5101 ).Value, 0 ) -ne 0 ) {
+			throw 'Expected an eight-frame loop.'
 		}
 
-		$frame = [Drawing.Bitmap]::new( $gif )
-		Assert-CuppyReadmeTransparency $frame
-		$badge = $frame.GetPixel( 106, 153 )
+		$delays   = $gif.GetPropertyItem( 0x5100 ).Value
+		$seen     = @()
+		$bodyHash = $null
 
-		if ( $badge.R -lt 170 -or $badge.G -gt 85 ) {
-			throw 'A non-steaming state entered the README animation.'
-		}
+		if ( $gif.Width -ne $Size -or $gif.Height -ne $Size ) { throw "Incorrect dimensions for $Name." }
 
-		$region = [Drawing.Rectangle]::new( 0, $bodyTop, $frame.Width, $frame.Height - $bodyTop )
-		$body   = $frame.Clone( $region, $frame.PixelFormat )
+		foreach ( $phase in 0..7 ) {
+			[void] $gif.SelectActiveFrame( $time, $phase )
 
-		try {
-			foreach ( $bitmap in @($body, $frame) ) {
-				$stream = [IO.MemoryStream]::new()
-
-				try {
-					$bitmap.Save( $stream, [Drawing.Imaging.ImageFormat]::Png )
-					$digest = [BitConverter]::ToString( $hash.ComputeHash( $stream.ToArray() ) )
-				} finally {
-					$stream.Dispose()
-				}
-
-				if ( $bitmap -eq $body ) {
-					if ( $bodyHash -and $digest -ne $bodyHash ) { throw 'The cup moved between steam frames.' }
-
-					$bodyHash = $digest
-				} else {
-					if ( $seen -contains $digest ) { throw 'Duplicate steam phase.' }
-
-					$seen += $digest
-				}
+			if ( [BitConverter]::ToInt32( $delays, 4 * $phase ) -ne 16 ) {
+				throw 'README animation timing differs from the tray.'
 			}
-		} finally {
-			$body.Dispose()
-			$frame.Dispose()
+
+			$frame = [Drawing.Bitmap]::new( $gif )
+
+			$region = [Drawing.Rectangle]::new( 0, $BodyTop, $frame.Width, $frame.Height - $BodyTop )
+			$body   = $frame.Clone( $region, $frame.PixelFormat )
+
+			try {
+				if ( $Name -eq 'cuppy.gif' ) {
+					Assert-CuppyReadmeTransparency $frame 224 11 5
+					$badge = $frame.GetPixel( 104, 137 )
+
+					# At the 48 px display size, the 32 px gutter occupies 6 px.
+					foreach ( $x in 224..255 ) {
+						foreach ( $y in 0..255 ) {
+							if ( $frame.GetPixel( $x, $y ).A ) { throw 'Keep the right gutter transparent.' }
+						}
+					}
+				} else {
+					Assert-CuppyReadmeTransparency $frame
+					$badge = $frame.GetPixel( 106, 153 )
+				}
+
+				if ( $badge.R -lt 170 -or $badge.G -gt 85 ) {
+					throw 'A non-steaming state entered the README animation.'
+				}
+
+				foreach ( $bitmap in @($body, $frame) ) {
+					$stream = [IO.MemoryStream]::new()
+
+					try {
+						$bitmap.Save( $stream, [Drawing.Imaging.ImageFormat]::Png )
+						$digest = [BitConverter]::ToString( $hash.ComputeHash( $stream.ToArray() ) )
+					} finally {
+						$stream.Dispose()
+					}
+
+					if ( $bitmap -eq $body ) {
+						if ( $bodyHash -and $digest -ne $bodyHash ) { throw 'The cup moved between steam frames.' }
+
+						$bodyHash = $digest
+					} else {
+						if ( $seen -contains $digest ) { throw 'Duplicate steam phase.' }
+
+						$seen += $digest
+					}
+				}
+			} finally {
+				$body.Dispose()
+				$frame.Dispose()
+			}
 		}
+	} finally {
+		$hash.Dispose()
+		$gif.Dispose()
 	}
-} finally {
-	$hash.Dispose()
-	$gif.Dispose()
 }
 
-Write-Output 'PASS centered silhouette, raised enamel, integrated handle, sixteen ICO sizes and transparent README art with eight steam frames'
+# Check the stationary bowl below the last row touched by animated steam.
+Assert-CuppyReadmeAnimation 'cuppy.gif' 256 85
+Assert-CuppyReadmeAnimation 'cup-steaming.gif' 256 90
+
+Write-Output 'PASS centered silhouette, raised enamel, integrated handle, sixteen ICO sizes and both eight-frame README animations'

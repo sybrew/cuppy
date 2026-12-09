@@ -53,7 +53,7 @@ The release version is pinned in `VERSION`. To verify a release, download its se
 
 The source checkout includes the windowless launcher so users can open it directly. After changing `VERSION`, the launcher source or its icon, regenerate it with `powershell.exe -NoProfile -File .\build\Build-CuppyLauncher.ps1`. The release builder verifies the MSI payload against the ZIP and checks that the EXE embeds the same MSI offered separately.
 
-The app and installer share one cup drawing. If you change it, run `powershell.exe -NoProfile -File .\build\New-CuppyIcon.ps1 -Readme` before building. This also regenerates the steaming GIF and the three tray-state illustrations. Updating the README artwork requires Python with Pillow.
+The app and installer share one cup drawing. If you change it, run `powershell.exe -NoProfile -File .\build\New-CuppyIcon.ps1 -Readme` before building. This also regenerates both 256×256 README GIFs. The header displays at 48×48 with 6 pixels of extra space on the right. The tray-state table displays its own animation at 40×40. Updating the README artwork requires Python with Pillow.
 
 For a manual sign-in test, use a disposable Windows desktop with UAC enabled. Run the setup EXE, confirm the cup is in the tray when setup finishes, then sign out and back in. Double-click the cup and compare its list with **DISPLAY** in `powercfg /requests`. Quit the tray and reopen it from Start. Uninstall and verify that the two Cuppy tasks and the Start entries disappear. Repeat with the portable ZIP to check that removing it leaves your original extracted folder alone.
 

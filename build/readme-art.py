@@ -12,14 +12,36 @@ from PIL import Image, ImageChops
 def build(source, destination):
     size = 256
 
-    def render(name):
+    def render(name, side=size):
         with Image.open(source / name) as original:
-            return original.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+            return original.convert("RGBA").resize((side, side), Image.Resampling.LANCZOS)
 
-    steam = [render(f"steam-{phase}.png") for phase in range(8)]
+    phases = [f"steam-{phase}.png" for phase in range(8)]
+    steam = [render(name) for name in phases]
 
     for name, image in [("cold", render("cold.png")), ("warm", render("warm.png")), ("steaming", steam[0])]:
         image.resize((80, 80), Image.Resampling.LANCZOS).save(destination / f"cup-{name}.png", optimize=True)
+
+    save_animation(steam, destination / "cup-steaming.gif")
+
+    # The README displays the header at 48 px. Scale its six-pixel right gutter
+    # and two-pixel optical shift with the artwork, keeping the cup square.
+    scale = size / 48
+    side = size - round(6 * scale)
+    shift = round(2 * scale)
+    position = (shift, (size - side) // 2 - shift)
+    header = []
+
+    for name in phases:
+        frame = Image.new("RGBA", (size, size))
+        frame.paste(render(name, side), position)
+        header.append(frame)
+
+    save_animation(header, destination / "cuppy.gif")
+
+
+def save_animation(steam, output):
+    size = steam[0].width
 
     # Share one palette across the loop so the porcelain and enamel stay still.
     atlas = Image.new("RGB", (size, size * len(steam)))
@@ -41,7 +63,6 @@ def build(source, destination):
         indexed.append(image)
 
     # Clear the preceding frame so moving steam always reveals the page behind it.
-    output = destination / "cuppy.gif"
     indexed[0].save(
         output, save_all=True, append_images=indexed[1:], duration=160,
         loop=0, disposal=2, transparency=255, background=255, optimize=False,

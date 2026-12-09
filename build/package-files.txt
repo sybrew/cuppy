@@ -1,4 +1,5 @@
 .github/assets/cup-cold.png
+.github/assets/cup-steaming.gif
 .github/assets/cup-steaming.png
 .github/assets/cup-warm.png
 .github/assets/cuppy.gif
