@@ -14,8 +14,12 @@ if ( $version -notmatch '^\d{1,3}\.\d{1,3}\.\d{1,5}$' ) { throw 'Invalid VERSION
 if ( -not $OutputPath ) { $OutputPath = Join-Path $root 'Cuppy.exe' }
 
 $metadata = Join-Path ([IO.Path]::GetTempPath()) ('cuppy-version-' + [guid]::NewGuid().ToString( 'N' ) + '.cs')
+$manifest = [IO.Path]::ChangeExtension( $metadata, '.manifest' )
 
 try {
+	$template = [IO.File]::ReadAllText( (Join-Path $PSScriptRoot 'SetupLauncher.manifest') )
+	[IO.File]::WriteAllText( $manifest, $template.Replace( '@VERSION@', $version ) )
+
 	$source = [IO.File]::ReadAllText( (Join-Path $root 'windows\Cuppy.Launcher.cs') ).Replace( "`r`n", "`n" )
 	$hash   = [Security.Cryptography.SHA256]::Create()
 
@@ -40,10 +44,11 @@ using System.Reflection;
 	$compiler = Join-Path ([Environment]::GetFolderPath( 'Windows' )) 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 	& $compiler /nologo /target:winexe /platform:x64 /optimize+ /debug- /reference:System.Windows.Forms.dll `
 		"/win32icon:$(Join-Path $root 'assets\Cuppy.ico')" `
-		"/win32manifest:$(Join-Path $PSScriptRoot 'SetupLauncher.manifest')" `
+		"/win32manifest:$manifest" `
 		"/out:$OutputPath" $metadata (Join-Path $root 'windows\Cuppy.Launcher.cs')
 
 	if ( $LASTEXITCODE ) { throw 'Could not compile the windowless Cuppy launcher.' }
 } finally {
+	[IO.File]::Delete( $manifest )
 	[IO.File]::Delete( $metadata )
 }

@@ -6,7 +6,9 @@ Find out what’s keeping your monitor on. Cuppy puts an espresso cup in the Win
 
 You’ll need x64 Windows build 14393 or later, Windows PowerShell 5.1 and an administrator account with User Account Control enabled. Cuppy reads English output from `powercfg`.
 
-1. Download **`Cuppy-1.0.0-windows-x64-setup.exe`** from [GitHub Releases](https://github.com/sybrew/cuppy/releases). Run it from the Windows account that will use Cuppy and approve the Windows prompt. If you use the portable ZIP, extract it first, then open `Cuppy.exe`.
+If you installed Cuppy from a source or portable ZIP, remove **Cuppy (portable setup)** from **Settings → Apps → Installed apps** before switching to the setup EXE or MSI. Your history stays in place.
+
+1. Download **`Cuppy-1.0.1-windows-x64-setup.exe`** from [GitHub Releases](https://github.com/sybrew/cuppy/releases). Run it from the Windows account that will use Cuppy and approve the Windows prompt. If you prefer the ZIP, extract the entire archive and open `Cuppy.exe`.
 2. When setup finishes, the cup is already in the tray and monitoring display requests. Cuppy starts at sign-in without opening a terminal. Only the reader runs elevated.
 3. Double-click the cup near the clock to see any active display blockers. If you don’t see it, open the tray overflow. Use **Set up Cuppy** from Start to repair registration or enable a second account on an MSI installation.
 

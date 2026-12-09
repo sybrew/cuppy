@@ -5,6 +5,7 @@
 [CmdletBinding()]
 param(
 	[Parameter(Mandatory)][string] $MsiPath,
+	[Parameter(Mandatory)][string] $SameVersionMsiPath,
 	[string] $OlderMsiPath,
 	[switch] $DisposableMachine
 )
@@ -52,7 +53,7 @@ foreach ( $name in $taskNames ) {
 $products  = @()
 $installer = New-Object -ComObject WindowsInstaller.Installer
 
-foreach ( $path in @($OlderMsiPath, $MsiPath) ) {
+foreach ( $path in @($OlderMsiPath, $SameVersionMsiPath, $MsiPath) ) {
 	if ( -not $path ) { continue }
 
 	$file   = Get-Item -LiteralPath $path
@@ -74,19 +75,55 @@ foreach ( $path in @($OlderMsiPath, $MsiPath) ) {
 		throw 'This product is already registered.'
 	}
 
-	$products += [pscustomobject]@{
-		Path    = $file.FullName
-		Code    = $fields.ProductCode
-		Version = [version]$fields.ProductVersion
+	$summary = $db.SummaryInformation( 0 )
+
+	try {
+		$products += [pscustomobject]@{
+			Path    = $file.FullName
+			Code    = $fields.ProductCode
+			Package = $summary.Property( 9 )
+			Version = [version]$fields.ProductVersion
+		}
+	} finally {
+		[void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject( $summary )
+		[void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject( $db )
 	}
 }
 
-if ( $products.Count -eq 2 -and (
-	$products[0].Version -gt $products[1].Version -or $products[0].Code -eq $products[1].Code
-) ) { throw 'The first MSI must have a distinct product code and an equal or lower version.' }
+$latest = $products[-1]
+
+if ( $products[-2].Version -ne $latest.Version -or
+	($OlderMsiPath -and $products[0].Version -ge $latest.Version) ) {
+	throw 'Expected an optional older version and two builds of the release version.'
+}
+
+if ( @($products.Code | Select-Object -Unique).Count -ne $products.Count -or
+	@($products.Package | Select-Object -Unique).Count -ne $products.Count ) {
+	throw 'Each build must have distinct product and package codes.'
+}
 
 $logs = Join-Path ([IO.Path]::GetTempPath()) ('CuppyMsiTest-' + [guid]::NewGuid().ToString( 'N' ))
 [void] [IO.Directory]::CreateDirectory( $logs )
+
+function Assert-CuppyMsiSuccess {
+	param([int] $Code, [string] $Step, [string] $Log)
+
+	if ( $Code -eq 0 ) { return }
+
+	# Keep the failing action and MSI error numbers in the job log without
+	# publishing the machine paths and properties from a full installer log.
+	if ( [IO.File]::Exists( $Log ) ) {
+		$details = foreach ( $line in [IO.File]::ReadLines( $Log ) ) {
+			if ( $line -match 'Action ended [\d:]+: [\w.]+\. Return value 3\.|\bError \d{3,5}\b|SECUREREPAIR: SecureRepair Failed|Note: 1: 1316' ) {
+				$Matches[0]
+			}
+		}
+
+		foreach ( $detail in ($details | Select-Object -Unique -First 10) ) { Write-Warning $detail }
+	}
+
+	throw "Windows Installer failed at $Step ($Code). See $Log."
+}
 
 function Invoke-TestMsi {
 	param([string] $Action, [string] $Package, [string] $Step)
@@ -96,55 +133,7 @@ function Invoke-TestMsi {
 	$exe      = Join-Path ([Environment]::SystemDirectory) 'msiexec.exe'
 	$p        = Start-Process -FilePath $exe -ArgumentList $argsText -WindowStyle Hidden -PassThru -Wait
 
-	if ( $p.ExitCode -ne 0 ) { throw "Windows Installer failed at $Step ($($p.ExitCode)). See $log." }
-}
-
-$latest = $products[-1]
-
-function New-CuppyEqualVersionFixture( $source, $fixture, $fixtureCode, $installer ) {
-
-	# Give the fixture its own product identity while keeping the release version.
-	[IO.File]::Copy( $source, $fixture )
-	$copy = $installer.OpenDatabase( $fixture, 1 )
-
-	try {
-		foreach ( $sql in @(
-			"UPDATE ``Property`` SET ``Value``='$fixtureCode' WHERE ``Property``='ProductCode'",
-			"UPDATE ``CustomAction`` SET ``Target``='restore $fixtureCode' WHERE ``Action``='RestoreStoppedTasks'",
-			"UPDATE ``CustomAction`` SET ``Target``='stop $fixtureCode' WHERE ``Action``='StopTasksForRemoval'",
-			"UPDATE ``CustomAction`` SET ``Target``='unregister $fixtureCode' WHERE ``Action``='ClearStartup'"
-		) ) {
-			$view = $copy.OpenView( $sql )
-
-			try {
-				[void] $view.Execute()
-			} finally {
-				[void] $view.Close()
-				[void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject( $view )
-			}
-		}
-
-		$summary = $copy.SummaryInformation( 1 )
-		$summary.Property( 9 ) = [guid]::NewGuid().ToString( 'B' ).ToUpperInvariant()
-		[void] $summary.Persist()
-		[void] $copy.Commit()
-	} finally {
-		if ( $summary ) { [void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject( $summary ) }
-
-		[void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject( $copy )
-	}
-}
-
-if ( $products.Count -eq 2 -and $products[0].Version -lt $latest.Version ) {
-	$fixtureCode = [guid]::NewGuid().ToString( 'B' ).ToUpperInvariant()
-
-	if ( $installer.ProductState( $fixtureCode ) -ne -1 ) {
-		throw 'The same-version fixture is already registered.'
-	}
-
-	$fixture = Join-Path $logs 'equal-version-fixture.msi'
-	New-CuppyEqualVersionFixture $latest.Path $fixture $fixtureCode $installer
-	$products = @($products[0], [pscustomobject]@{ Path = $fixture; Code = $fixtureCode; Version = $latest.Version }, $latest)
+	Assert-CuppyMsiSuccess $p.ExitCode $Step $log
 }
 
 function Add-TestCuppyTaskFixtures {
@@ -181,8 +170,9 @@ try {
 		$step = "install-" + $product.Version + "-" + $product.Code
 		Invoke-TestMsi '/i' $product.Path $step
 
-		if ( $installer.ProductState( $product.Code ) -ne 5 ) {
-			throw 'Windows Installer did not register the product.'
+		if ( $installer.ProductState( $product.Code ) -ne 5 -or
+			$installer.ProductInfo( $product.Code, 'PackageCode' ) -ne $product.Package ) {
+			throw 'Windows Installer did not register the expected product and package.'
 		}
 
 		if ( $previous ) {
@@ -210,15 +200,20 @@ try {
 		if ( -not (Test-Path -LiteralPath (Join-Path $menu $link) -PathType Leaf) ) { throw "Missing $link" }
 	}
 
+	# Reinstall the exact download from a separate cache, as setup would
+	# after a standalone MSI install. Require it to restore a missing file.
+	$cached = Join-Path $logs ([IO.Path]::GetFileName( $latest.Path ))
+	[IO.File]::Copy( $latest.Path, $cached )
+	$log  = Join-Path $logs 'same-product.log'
 	$icon = Join-Path $root 'assets\Cuppy.ico'
 	$hash = (Get-FileHash -LiteralPath $icon).Hash
-	$rebuild = Join-Path $logs 'same-product.msi'
-	New-CuppyEqualVersionFixture $latest.Path $rebuild $latest.Code $installer
-	$before = $installer.ProductInfo( $latest.Code, 'PackageCode' )
-	$code   = Invoke-CuppyMsiInstall $rebuild (Join-Path $logs 'same-product.log')
+	Remove-Item -LiteralPath $icon
+	$code = Invoke-CuppyMsiInstall $cached $log
+	Assert-CuppyMsiSuccess $code 'same-product reinstall' $log
 
-	if ( $code -ne 0 -or $before -eq $installer.ProductInfo( $latest.Code, 'PackageCode' ) ) {
-		throw "The setup EXE's MSI command failed to recache a rebuild of the same product ($code)."
+	if ( $installer.ProductInfo( $latest.Code, 'PackageCode' ) -ne $latest.Package -or
+		(Get-FileHash -LiteralPath $icon).Hash -ne $hash ) {
+		throw 'Reinstalling the same package did not restore the icon and retain the release package code.'
 	}
 
 	Remove-Item -LiteralPath $icon

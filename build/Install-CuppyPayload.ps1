@@ -58,8 +58,8 @@ function Write-CuppyActivationError {
 function Get-CuppyMsiArguments {
 	param([string] $Package, [string] $Log)
 
-	# Rebuilds of one version share a ProductCode. Refresh the cached MSI and
-	# replace equal-version files only when that exact product is installed.
+	# Only an identical build uses repair mode. A rebuild has a new ProductCode
+	# and replaces the previous installation through the MSI upgrade table.
 	$arguments = '/i "' + $Package + '" /passive /norestart'
 	$installer = New-Object -ComObject WindowsInstaller.Installer
 	$database  = $installer.OpenDatabase( $Package, 0 )

@@ -121,20 +121,22 @@ def build(version, destination):
             check=True, env=environment,
         )
         metadata = stage / 'Version.cs'
-        major, minor, _ = version.split('.')
         metadata.write_text(
             'using System.Reflection;\n'
-            f'[assembly: AssemblyVersion( "{major}.{minor}.0.0" )]\n'
+            f'[assembly: AssemblyVersion( "{version}.0" )]\n'
             f'[assembly: AssemblyFileVersion( "{version}.0" )]\n'
             f'[assembly: AssemblyInformationalVersion( "{version}" )]\n',
             encoding='ascii',
         )
+        manifest = stage / 'SetupLauncher.manifest'
+        template = (ROOT / 'build/SetupLauncher.manifest').read_text(encoding='utf-8')
+        manifest.write_text(template.replace('@VERSION@', version), encoding='utf-8')
         subprocess.run(
             [
                 compiler, '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/debug-',
                 '/reference:System.Windows.Forms.dll', f'/win32icon:{ROOT / "assets/Cuppy.ico"}',
-                f'/win32manifest:{ROOT / "build/SetupLauncher.manifest"}',
-                f'/resource:{msi.name},Installer.msi',
+                f'/win32manifest:{manifest}',
+                f'/resource:{msi.name},{msi.name}',
                 f'/resource:{ROOT / "build/Install-CuppyPayload.ps1"},Install-CuppyPayload.ps1',
                 f'/out:{exe.name}', metadata, ROOT / 'build/SetupLauncher.cs',
             ],

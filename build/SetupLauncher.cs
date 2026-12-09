@@ -231,8 +231,19 @@ internal static class SetupLauncher {
 		return new WindowsPrincipal( WindowsIdentity.GetCurrent() ).IsInRole( WindowsBuiltInRole.Administrator );
 	}
 
+	private static string GetPackageName() {
+		// Windows Installer requires the original MSI filename for a same-product update.
+		return Array.Find(
+			Assembly.GetExecutingAssembly().GetManifestResourceNames(),
+			name => name.EndsWith( ".msi", StringComparison.OrdinalIgnoreCase )
+		);
+	}
+
 	private static int WithPackage( bool prepare, bool machineCache, string expectedSid, Guid run ) {
-		using ( var installer = Assembly.GetExecutingAssembly().GetManifestResourceStream( "Installer.msi" ) )
+
+		string name = GetPackageName();
+
+		using ( var installer = Assembly.GetExecutingAssembly().GetManifestResourceStream( name ) )
 		using ( var sha256 = SHA256.Create() ) {
 			string digest  = BitConverter.ToString( sha256.ComputeHash( installer ) ).Replace( "-", "" );
 			string parent  = machineCache
@@ -240,7 +251,7 @@ internal static class SetupLauncher {
 				: Environment.GetFolderPath( Environment.SpecialFolder.LocalApplicationData );
 			string folder  = Path.Combine( parent, machineCache ? "Cuppy Installer Cache" : @"Cuppy\InstallerCache" );
 			string cache   = Path.Combine( folder, digest );
-			string package = Path.Combine( cache, "Cuppy.msi" );
+			string package = Path.Combine( cache, name );
 
 			if ( prepare ) {
 				if ( machineCache ) {

@@ -62,14 +62,25 @@ jobs:
       - name: Build and verify the downloads
         shell: powershell
         run: python build/release.py --output (Join-Path $env:RUNNER_TEMP 'CuppyValidation')
-      - name: Install, upgrade, repair and uninstall on the disposable runner
+      - name: Install, upgrade, reinstall, repair and uninstall on the disposable runner
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           $version    = (Get-Content -LiteralPath VERSION -Raw).Trim()
           $validation = Join-Path $env:RUNNER_TEMP 'CuppyValidation'
           $current    = (Get-ChildItem -LiteralPath $validation -Filter '*.msi' -File).FullName
-          $options    = @{ MsiPath = $current; DisposableMachine = $true }
+          # A real second build exercises the same-version upgrade path.
+          # Only the original validation directory is uploaded.
+          $rebuild = Join-Path $env:RUNNER_TEMP 'CuppyRebuildFixture'
+          python build/release.py --output $rebuild
+
+          if ( $LASTEXITCODE -ne 0 ) { throw 'Same-version fixture failed to build.' }
+
+          $options = @{
+            MsiPath            = $current
+            SameVersionMsiPath = (Get-ChildItem -LiteralPath $rebuild -Filter '*.msi' -File).FullName
+            DisposableMachine  = $true
+          }
 
           if ( [version]$version -gt [version]'0.0.0' ) {
             $older = Join-Path $env:RUNNER_TEMP 'CuppyUpgradeFixture'

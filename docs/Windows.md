@@ -1,6 +1,6 @@
 # Install and maintain Cuppy on Windows
 
-Cuppy 1.0.0 runs on x64 Windows build 14393 or later with Windows PowerShell 5.1. The reader expects English output from `powercfg /requests`.
+Cuppy 1.0.1 runs on x64 Windows build 14393 or later with Windows PowerShell 5.1. The reader expects English output from `powercfg /requests`.
 
 ## Choose a package
 
@@ -15,7 +15,7 @@ The source checkout works like the ZIP. Registration needs an interactive admini
 The Windows downloads are unsigned. To check the setup EXE, run the following command in its download folder and compare the full hash with the setup EXE entry in the release’s `SHA256SUMS.txt`. You can check the MSI or ZIP the same way using its filename.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\Cuppy-1.0.0-windows-x64-setup.exe
+Get-FileHash -Algorithm SHA256 .\Cuppy-1.0.1-windows-x64-setup.exe
 ```
 
 ## Control startup
@@ -47,7 +47,7 @@ If Windows Installer cannot install the files, the setup EXE offers to open the 
 
 Session history stays in `%LOCALAPPDATA%\Cuppy\sessions.json`. If an earlier build saved history in a different folder, exit Cuppy and copy its `sessions.json` into `%LOCALAPPDATA%\Cuppy` before starting the new build. Keep any existing file at the destination. After uninstalling, you can delete the file to discard the recorded holder paths and times.
 
-The setup EXE caches its MSI in `%LOCALAPPDATA%\Cuppy\InstallerCache` for repair. If you launched the EXE already elevated, it uses `%ProgramFiles%\Cuppy Installer Cache`. You can delete the cache after uninstalling.
+Keep the original MSI filename when installing or repairing Cuppy. Windows Installer uses it to find the package during a same-version update. The setup EXE caches the same file in `%LOCALAPPDATA%\Cuppy\InstallerCache` for repair. If you launched the EXE already elevated, it uses `%ProgramFiles%\Cuppy Installer Cache`. You can delete the cache after uninstalling.
 
 ## Build the Windows downloads
 
@@ -59,7 +59,7 @@ Build on Windows x64 with Python 3, Windows PowerShell 5.1 and the Windows .NET 
 python build/release.py --output dist/test-build
 ```
 
-The release version is pinned in `VERSION`. To verify a release, download its setup EXE, MSI, portable ZIP and `SHA256SUMS.txt` from GitHub Releases into the same folder. From the corresponding source version, run `python build/release.py --verify dist/1.0.0`, substituting that folder. The builder checks an existing default output directory without overwriting it.
+The release version is pinned in `VERSION`. To verify a release, download its setup EXE, MSI, portable ZIP and `SHA256SUMS.txt` from GitHub Releases into the same folder. From the corresponding source version, run `python build/release.py --verify dist/1.0.1`, substituting that folder. The builder checks an existing default output directory without overwriting it.
 
 The source checkout includes the windowless launcher so users can open it directly. After changing `VERSION`, the launcher source or its icon, regenerate it with `powershell.exe -NoProfile -File .\build\Build-CuppyLauncher.ps1`. The release builder verifies the MSI payload against the ZIP and checks that the EXE embeds the same MSI offered separately.
 
@@ -71,6 +71,8 @@ For a manual sign-in test, use a disposable Windows desktop with UAC enabled. In
 
 Run **Build Windows packages** manually to test a build and download its workflow artifact. The Windows runner compiles the launcher, tests the app and exercises MSI installation, upgrade, repair and removal. Manual runs leave GitHub Releases unchanged.
 
-Push one tag, either `v1.0.0` or `1.0.0`, matching `VERSION` on the commit you want to release. The workflow runs the same checks, verifies the three tested downloads against `SHA256SUMS.txt` and confirms the tag still points to the tested commit. It attaches all four files to an unpublished draft with generated notes.
+After the manual run passes, push one tag, either `1.0.1` or `v1.0.1`, matching `VERSION` on that commit. Wait for the workflow to create the release draft. Creating a release yourself, even as a draft, prevents the workflow from attaching the downloads.
+
+The tag run repeats the Windows tests, verifies the three downloads against `SHA256SUMS.txt` and confirms the tag still points to the tested commit. It attaches all four files to an unpublished draft with generated notes.
 
 Review the draft before publishing. Confirm that the setup EXE, MSI, portable ZIP and checksum file all came from the same workflow run. Reruns leave existing drafts and published releases unchanged. If an upload failed partway through, use the artifact from that run to complete the draft.

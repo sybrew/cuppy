@@ -122,10 +122,11 @@ try {
 	Add-Table LaunchCondition 'Condition Description' 's255 l255' 'Condition'
 	Add-Table CustomAction 'Action Type Source Target' 's72 i2 S72 S255' 'Action'
 
-	# Replace distinct products in this family even when their versions match.
+	# Each full build is an upgrade, even when its version is unchanged.
+	# Keep the upgrade and component identities stable across builds. Only
+	# the original package can repair its own installation.
 	$upgrade           = '{E11DBBE3-E842-4056-842D-590E199C7754}'
-	# A distinct identity upgrades installations with independent logon triggers.
-	$productCode       = Get-StableGuid "product/windows-x64/on-demand/$Version"
+	$productCode       = [guid]::NewGuid().ToString( 'B' ).ToUpperInvariant()
 	$upgradeAttributes = 1 -bor 512  # MigrateFeatures and VersionMaxInclusive.
 
 	$properties = [ordered]@{

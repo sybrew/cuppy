@@ -31,17 +31,32 @@ if ( $info.ProductName -cne 'Cuppy' -or $info.ProductVersion -cne $Version -or
 }
 
 $assembly = [Reflection.Assembly]::ReflectionOnlyLoad( [IO.File]::ReadAllBytes( $exe ) )
-$embedded = $assembly.GetManifestResourceStream( 'Installer.msi' )
+$embedded = $assembly.GetManifestResourceStream( [IO.Path]::GetFileName( $msi ) )
 
 try {
 	if ( -not $embedded -or (Get-FileHash -InputStream $embedded).Hash -cne (Get-FileHash -LiteralPath $msi).Hash ) {
-		throw 'Embedded installer differs from the standalone MSI.'
+		throw 'The embedded MSI must match the standalone filename and contents.'
 	}
 } finally {
 	if ( $embedded ) { $embedded.Dispose() }
 }
 
 Add-Type -Path (Join-Path $PSScriptRoot 'CuppyPackageResources.cs')
+
+function Assert-CuppyVersion {
+	param([string] $Path, [string] $ExpectedVersion)
+
+	$bytes = [CuppySetupResources]::Read( $Path, 24, 1 )
+	$xml   = [xml][Text.Encoding]::UTF8.GetString( $bytes )
+
+	if ( $xml.assembly.assemblyIdentity.version -cne "$ExpectedVersion.0" -or
+		[Reflection.AssemblyName]::GetAssemblyName( $Path ).Version.ToString() -cne "$ExpectedVersion.0" ) {
+		throw "The assembly and Windows manifest versions must match $ExpectedVersion for $Path."
+	}
+}
+
+Assert-CuppyVersion $app $appVersion
+Assert-CuppyVersion $exe $Version
 
 function Read-MsiRows( $Sql, $ColumnCount ) {
 
@@ -143,6 +158,11 @@ static class DisplayProbe {
 	# an MSI transaction or write into the system log folder during a build.
 	$launcher = ([Reflection.Assembly]::Load( [IO.File]::ReadAllBytes( $exe ) )).GetType( 'SetupLauncher', $true )
 	$flags    = [Reflection.BindingFlags]'Static,NonPublic'
+
+	if ( $launcher.GetMethod( 'GetPackageName', $flags ).Invoke( $null, $null ) -cne [IO.Path]::GetFileName( $msi ) ) {
+		throw 'Setup must cache the MSI under the original filename for same-product updates.'
+	}
+
 	$logPath  = $launcher.GetMethod( 'NewLogPath', $flags ).Invoke( $null, @([guid]::NewGuid()) )
 
 	if ( $logPath -and ([IO.Path]::GetDirectoryName( $logPath ) -ne (Join-Path ([Environment]::GetFolderPath( 'Windows' )) 'Logs') -or
@@ -314,17 +334,18 @@ static class DisplayProbe {
 		throw 'Incorrect MSI upgrade or downgrade detection range.'
 	}
 
-	$identity = [Text.Encoding]::UTF8.GetBytes( "sybrew/cuppy/msi/product/windows-x64/on-demand/$Version" )
-	$stream   = [IO.MemoryStream]::new( $identity )
+	$summary = $db.SummaryInformation( 0 )
 
 	try {
-		$digest = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash.Substring( 0, 32 )
+		$packageCode = $summary.Property( 9 )
 	} finally {
-		$stream.Dispose()
+		[void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject( $summary )
 	}
 
-	if ( $props.ProductCode -cne ([guid]::ParseExact( $digest, 'N' )).ToString( 'B' ).ToUpperInvariant() ) {
-		throw 'The MSI product code must be stable for this architecture and version.'
+	if ( [guid]::ParseExact( $props.ProductCode, 'B' ) -eq [guid]::Empty -or
+		[guid]::ParseExact( $packageCode, 'B' ) -eq [guid]::Empty -or
+		$props.ProductCode -in $family, $packageCode -or $packageCode -eq $family ) {
+		throw 'The MSI product, package and upgrade codes must be distinct GUIDs.'
 	}
 
 	$dirs = @{}
