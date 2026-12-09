@@ -1,0 +1,7 @@
+# Private development files
+/.local/
+/HANDOFF.md
+
+# Local release builds
+/dist/
+__pycache__/

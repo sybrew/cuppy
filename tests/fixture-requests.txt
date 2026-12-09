@@ -1,0 +1,24 @@
+DISPLAY:
+[PROCESS] \Device\HarddiskVolume1\Program Files\Example Player\Player.exe
+Video playback is active.
+
+SYSTEM:
+[DRIVER] Example Audio Output
+An audio stream is currently in use.
+[DRIVER] Example USB Headset
+An audio stream is currently in use.
+[DRIVER] Legacy Kernel Caller
+[PROCESS] \Device\HarddiskVolume1\Program Files\Example Player\Player.exe
+Video playback is active.
+
+AWAYMODE:
+None.
+
+EXECUTION:
+None.
+
+PERFBOOST:
+None.
+
+ACTIVELOCKSCREEN:
+None.

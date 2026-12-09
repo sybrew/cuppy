@@ -1,0 +1,127 @@
+# SPDX-FileCopyrightText: 2026 Sybre Waaijer, CyberWire B.V.
+# SPDX-License-Identifier: MIT
+
+name: Build Windows packages
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || !github.event.deleted
+    runs-on: windows-2025
+    outputs:
+      version: ${{ steps.version.outputs.number }}
+      artifact: ${{ steps.packages.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check the release version
+        id: version
+        shell: powershell
+        run: |
+          $version = (Get-Content -LiteralPath VERSION -Raw).Trim()
+
+          if ( $version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$' ) { throw 'Invalid VERSION.' }
+
+          if ( $env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_NAME -cnotin @($version, "v$version") ) {
+            throw "The tag must match VERSION ($version)."
+          }
+          "number=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding ascii -Append
+      - name: Build the launcher for this version
+        shell: powershell
+        run: .\build\Build-CuppyLauncher.ps1
+      - name: Test the reader, tray and window
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tests = @(
+            'Test-CuppyStyle.ps1',
+            'Test-CuppyParser.ps1', 'Test-CuppySchedule.ps1', 'Test-CuppyLoad.ps1',
+            'Test-CuppyDisplayRequests.ps1', 'Test-CuppySetup.ps1', 'Test-CuppyWindow.ps1',
+            'Test-CuppyStartMenu.ps1', 'Test-CuppyArtwork.ps1', 'Test-CuppyPowerQueries.ps1',
+            'Test-CuppyWindowlessLaunch.ps1', 'Test-CuppyReadiness.ps1', 'Test-CuppyMsiCleanup.ps1',
+            'Test-CuppyLegacyTask.ps1'
+          )
+
+          foreach ( $test in $tests ) {
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path tests $test)
+
+            if ( $LASTEXITCODE -ne 0 ) { throw "$test failed." }
+          }
+      - name: Build and verify the downloads
+        shell: powershell
+        run: python build/release.py --output (Join-Path $env:RUNNER_TEMP 'CuppyValidation')
+      - name: Install, upgrade, repair and uninstall on the disposable runner
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version    = (Get-Content -LiteralPath VERSION -Raw).Trim()
+          $validation = Join-Path $env:RUNNER_TEMP 'CuppyValidation'
+          $current    = (Get-ChildItem -LiteralPath $validation -Filter '*.msi' -File).FullName
+          $options    = @{ MsiPath = $current; DisposableMachine = $true }
+
+          if ( [version]$version -gt [version]'0.0.0' ) {
+            $older = Join-Path $env:RUNNER_TEMP 'CuppyUpgradeFixture'
+            python build/release.py 0.0.0 --upgrade-fixture --output $older
+
+            if ( $LASTEXITCODE -ne 0 ) { throw 'Upgrade fixture failed to build.' }
+
+            $options.OlderMsiPath = (Get-ChildItem -LiteralPath $older -Filter '*.msi' -File).FullName
+          }
+
+          & .\tests\Test-CuppyMsiLifecycle.ps1 @options
+      - name: Save tested packages
+        id: packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Cuppy-Windows-validation-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/CuppyValidation/
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    runs-on: ubuntu-latest
+    concurrency: cuppy-release-${{ needs.build.outputs.version }}
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - name: Download the tested packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: packages
+      - name: Prepare an unpublished release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tags=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name')
+
+          if grep -Fxq -e "$VERSION" -e "v$VERSION" <<< "$tags"; then
+            echo "A release or draft already exists for $VERSION. Leaving it unchanged."
+            exit 0
+          fi
+
+          cd packages
+          stem="Cuppy-$VERSION-windows-x64"
+          files=("$stem-setup.exe" "$stem.msi" "$stem-portable.zip")
+          sha256sum "${files[@]}" | cmp - SHA256SUMS.txt
+
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "Cuppy $VERSION" --generate-notes "${files[@]}" SHA256SUMS.txt
