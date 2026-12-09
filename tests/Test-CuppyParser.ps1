@@ -13,7 +13,7 @@ function Assert-That {
 }
 
 $text    = [IO.File]::ReadAllText( (Join-Path $PSScriptRoot 'fixture-requests.txt') )
-$parsed  = ConvertFrom-CaffeinatedRequests $text
+$parsed  = ConvertFrom-CuppyRequests $text
 $display = @($parsed['DISPLAY'])
 $system  = @($parsed['SYSTEM'])
 Assert-That ($display.Count -eq 1) "Expected one display holder, got $($display.Count)."

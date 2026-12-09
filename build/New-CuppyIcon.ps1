@@ -14,7 +14,7 @@ Add-Type -Path (Join-Path $root 'windows\Cuppy.Support.cs') -ReferencedAssemblie
 function Save-CuppyPng {
 	param([string] $File, [int] $Size, [int] $Waves, [int] $Phase)
 
-	$bitmap = [Caffeinated.CupIcon]::Draw( $Size, $Waves, $Phase, $false )
+	$bitmap = [Cuppy.CupIcon]::Draw( $Size, $Waves, $Phase, $false )
 
 	try {
 		$bitmap.Save( $File, [Drawing.Imaging.ImageFormat]::Png )
@@ -32,7 +32,7 @@ function Save-CuppyApplicationIcon {
 	$pngs  = [Collections.Generic.List[byte[]]]::new()
 
 	foreach ( $size in $sizes ) {
-		$frame  = [Caffeinated.CupIcon]::Draw( $size, 3, 0, $false )
+		$frame  = [Cuppy.CupIcon]::Draw( $size, 3, 0, $false )
 		$stream = [IO.MemoryStream]::new()
 
 		try {

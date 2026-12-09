@@ -368,6 +368,50 @@ function Remove-CuppyPortableFiles {
 	}
 }
 
+function Set-CuppyStartup {
+	param([string] $Mode, [string] $Launcher)
+
+	# Explorer owns the Startup apps toggle. Leave its approval state alone,
+	# including when repairing an installation the user disabled at sign-in.
+	$key     = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+	$command = '"' + $Launcher + '" --startup'
+	$entry   = Get-ItemProperty -LiteralPath $key -Name Cuppy -ErrorAction SilentlyContinue
+	$current = if ( $entry ) { $entry.Cuppy }
+
+	if ( $Mode -eq 'PortableRemove' ) {
+		if ( $current -eq $command ) {
+			Remove-ItemProperty -LiteralPath $key -Name Cuppy
+		}
+
+		return
+	}
+
+	if ( $current -eq $command ) { return }
+
+	if ( $null -ne $current ) {
+		# MSI removal cannot clear the Run entry of a signed-out account.
+		# Reuse only that exact registration after the machine install is gone.
+		$msiLauncher = Join-Path ([Environment]::GetFolderPath( 'ProgramFiles' )) 'Cuppy\Cuppy.exe'
+
+		if ( $Mode -eq 'PortableInstall' -and $current -is [string] -and
+			$current -ceq ('"' + $msiLauncher + '" --startup') -and
+			(Get-Item -LiteralPath $key).GetValueKind( 'Cuppy' ) -eq [Microsoft.Win32.RegistryValueKind]::String -and
+			-not (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Cuppy') -and -not (Test-Path -LiteralPath $msiLauncher) ) {
+			Set-ItemProperty -LiteralPath $key -Name Cuppy -Value $command
+
+			return
+		}
+
+		throw 'Another Startup apps entry already uses the name Cuppy.'
+	}
+
+	if ( -not (Test-Path -LiteralPath $key) ) {
+		New-Item -Path $key | Out-Null
+	}
+
+	New-ItemProperty -LiteralPath $key -Name Cuppy -PropertyType String -Value $command | Out-Null
+}
+
 function Set-CuppyUserRegistration {
 	param(
 		[string] $Mode,
@@ -377,41 +421,27 @@ function Set-CuppyUserRegistration {
 	)
 
 	$shell        = New-Object -ComObject WScript.Shell
-	$oldKey       = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Caffeinated'
 	$key          = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CuppyPortable'
 	$launcher     = Join-Path $Root 'Cuppy.exe'
 	$oldArguments = '-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' +
 		(Join-Path $Root 'Cuppy.ps1') + '" -Open'
 	$description  = 'Cuppy display-hold tray'
+	$linkPath     = Join-Path $Programs 'Cuppy.lnk'
+	Set-CuppyStartup $Mode $launcher
 
-	# Legacy links and Apps registration were created by the original setup.
-	foreach ( $name in 'Caffeinated', 'Demitasse', 'Cuppy' ) {
-		$path = Join-Path $programs "$name.lnk"
+	# Remove only the original Cuppy shortcut that launched the VBScript.
+	if ( [IO.File]::Exists( $linkPath ) ) {
+		$old = $shell.CreateShortcut( $linkPath )
 
-		if ( -not [IO.File]::Exists( $path ) ) { continue }
-
-		$old = $shell.CreateShortcut( $path )
-
-		if ( $old.Description -eq "$name display-hold tray" -and
+		if ( $old.Description -eq $description -and
 			$old.TargetPath -eq (Join-Path ([Environment]::SystemDirectory) 'wscript.exe') -and $old.WorkingDirectory -and
-			$old.Arguments -eq ('"' + (Join-Path $old.WorkingDirectory "$name.vbs") + '"') ) {
-			[IO.File]::Delete( $path )
-		}
-	}
-
-	if ( Test-Path -LiteralPath $oldKey ) {
-		$old = Get-Item -LiteralPath $oldKey
-
-		if ( $old.GetValue( 'Publisher' ) -eq 'Sybre Waaijer, CyberWire B.V.' -and
-			$old.GetValue( 'DisplayName' ) -in @('Cuppy', 'Caffeinated', 'Demitasse') -and
-			$old.GetValue( 'UninstallString' ) -match '^powershell\.exe -NoProfile -ExecutionPolicy Bypass -File "[^"]+\\Setup\.ps1" -Uninstall$' ) {
-			Remove-Item -LiteralPath $oldKey
+			$old.Arguments -eq ('"' + (Join-Path $old.WorkingDirectory 'Cuppy.vbs') + '"') ) {
+			[IO.File]::Delete( $linkPath )
 		}
 	}
 
 	if ( $Mode -eq 'MsiInstall' ) { return }
 
-	$linkPath = Join-Path $programs 'Cuppy.lnk'
 	$link     = $shell.CreateShortcut( $linkPath )
 	$exists   = [IO.File]::Exists( $linkPath )
 	$ownsLink = $exists -and $link.Description -eq $description -and $link.WorkingDirectory -eq $Root -and (
@@ -491,7 +521,7 @@ function Invoke-CuppyLimitedRegistration {
 			if ( $info.LastRunTime.Year -gt 2000 -and $task.State -notin @('Queued', 'Running') -and
 				$info.LastTaskResult -ne 0x41303 ) {
 				if ( $info.LastTaskResult -ne 0 ) {
-					throw "Could not update Cuppy's Start shortcut and Apps registration (exit $($info.LastTaskResult))."
+					throw "Cuppy could not complete account registration or startup (exit $($info.LastTaskResult))."
 				}
 
 				return
@@ -510,47 +540,67 @@ function Remove-CuppyLegacyTasks {
 	$system     = [Environment]::SystemDirectory
 	$powershell = Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe'
 
-	foreach ( $base in 'Cuppy', 'Caffeinated', 'Demitasse' ) {
-		foreach ( $suffix in '', 'Reader' ) {
-			$name = $base + $suffix
-			$role = if ( $suffix ) { 'reader' } else { 'tray' }
-			$task = Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue
+	foreach ( $suffix in '', 'Reader' ) {
+		$name = 'Cuppy' + $suffix
+		$role = if ( $suffix ) { 'reader' } else { 'tray' }
+		$task = Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue
 
-			if ( -not $task -or $task.Description -cne "$base display-hold $role" -or @($task.Actions).Count -ne 1 -or
-				(ConvertTo-CuppySid $task.Principal.UserId) -ne $Sid ) {
+		if ( -not $task -or $task.Description -cne "Cuppy display-hold $role" -or @($task.Actions).Count -ne 1 -or
+			(ConvertTo-CuppySid $task.Principal.UserId) -ne $Sid ) {
+			continue
+		}
+
+		$action = $task.Actions[0]
+
+		if ( $action.Execute -ne (Join-Path $system 'wscript.exe') -or -not $action.WorkingDirectory -or
+			$action.Arguments -ne ('"' + (Join-Path $action.WorkingDirectory "$name.vbs") + '"') ) {
+			continue
+		}
+
+		if ( $task.State -in @('Queued', 'Running') ) {
+			Stop-ScheduledTask -TaskPath '\' -TaskName $name
+		}
+		Unregister-ScheduledTask -TaskPath '\' -TaskName $name -Confirm:$false
+
+		# The old WScript action detached a PowerShell process. Match the
+		# entire legacy command and owning SID, never a path substring.
+		$legacyTail = ' -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $action.WorkingDirectory "$name.ps1") + '"'
+
+		foreach ( $proc in Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" ) {
+			if ( $proc.ExecutablePath -ne $powershell -or $proc.CommandLine -notin @(
+				"powershell.exe$legacyTail",
+				('"' + $powershell + '"' + $legacyTail),
+				($powershell + $legacyTail)
+			) ) {
 				continue
 			}
 
-			$action = $task.Actions[0]
-
-			if ( $action.Execute -ne (Join-Path $system 'wscript.exe') -or -not $action.WorkingDirectory -or
-				$action.Arguments -ne ('"' + (Join-Path $action.WorkingDirectory "$name.vbs") + '"') ) {
-				continue
-			}
-
-			if ( $task.State -in @('Queued', 'Running') ) {
-				Stop-ScheduledTask -TaskPath '\' -TaskName $name
-			}
-			Unregister-ScheduledTask -TaskPath '\' -TaskName $name -Confirm:$false
-
-			# The old WScript action detached a PowerShell process. Match the
-			# entire legacy command and owning SID, never a path substring.
-			$legacyTail = ' -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $action.WorkingDirectory "$name.ps1") + '"'
-
-			foreach ( $proc in Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" ) {
-				if ( $proc.ExecutablePath -ne $powershell -or $proc.CommandLine -notin @(
-					"powershell.exe$legacyTail",
-					('"' + $powershell + '"' + $legacyTail),
-					($powershell + $legacyTail)
-				) ) {
-					continue
-				}
-
-				if ( (Invoke-CimMethod -InputObject $proc -MethodName GetOwnerSid).Sid -eq $Sid ) {
-					[void] (Invoke-CimMethod -InputObject $proc -MethodName Terminate)
-				}
+			if ( (Invoke-CimMethod -InputObject $proc -MethodName GetOwnerSid).Sid -eq $Sid ) {
+				[void] (Invoke-CimMethod -InputObject $proc -MethodName Terminate)
 			}
 		}
+	}
+}
+
+function Register-CuppyWorker {
+	param($Spec, [string] $Sid, $Folder)
+
+	# Only the per-user Run entry starts Cuppy at sign-in. Neither worker has
+	# an independent trigger, so the Windows switch applies to both.
+	$action    = New-ScheduledTaskAction -Execute $Spec.Execute -Argument $Spec.Arguments -WorkingDirectory $Spec.Directory
+	$principal = New-ScheduledTaskPrincipal -UserId $Sid -LogonType Interactive -RunLevel $Spec.Level
+	$settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+		-ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+	Register-ScheduledTask -TaskPath '\' -TaskName $Spec.Name -Action $action -Description $Spec.Description `
+		-Principal $principal -Settings $settings -Force | Out-Null
+
+	# The limited launcher may read and run these fixed actions. Only SYSTEM
+	# and administrators can change the tasks, including the elevated reader.
+	$task = $Folder.GetTask( $Spec.Name )
+	$task.SetSecurityDescriptor( "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;$Sid)", 0x10 )
+
+	if ( $task.Definition.Triggers.Count -ne 0 ) {
+		throw "The $($Spec.Name) task must start only on demand."
 	}
 }
 
@@ -578,6 +628,20 @@ function Invoke-CuppySetup {
 		}
 
 		Set-CuppyUserRegistration $UserRegistration $source $powerShell
+
+		if ( $UserRegistration -ne 'PortableRemove' ) {
+			# Exercise the exact sign-in command with the user's limited token.
+			# Task Scheduler owns both workers after this short-lived process exits.
+			$startup = [Diagnostics.Process]::Start( (Join-Path $source 'Cuppy.exe'), '--startup' )
+
+			try {
+				$startup.WaitForExit()
+
+				if ( $startup.ExitCode -ne 0 ) { throw 'Cuppy could not start both tasks.' }
+			} finally {
+				$startup.Dispose()
+			}
+		}
 
 		return
 	}
@@ -653,23 +717,18 @@ function Invoke-CuppySetup {
 	}
 
 	Remove-CuppyLegacyTasks $sid
-	$mode = if ( $msi ) { 'MsiInstall' } else { 'PortableInstall' }
-	Invoke-CuppyLimitedRegistration $mode $root $powerShell $sid
+	$scheduler = New-Object -ComObject Schedule.Service
+	$scheduler.Connect()
+	$folder = $scheduler.GetFolder( '\' )
 
 	foreach ( $spec in $specs ) {
-		$action    = New-ScheduledTaskAction -Execute $spec.Execute -Argument $spec.Arguments -WorkingDirectory $root
-		$trigger   = New-ScheduledTaskTrigger -AtLogOn -User $sid
-		$principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel $spec.Level
-		$settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-			-ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-		Register-ScheduledTask -TaskPath '\' -TaskName $spec.Name -Action $action -Description $spec.Description `
-			-Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+		Register-CuppyWorker $spec $sid $folder
 	}
 
-	Start-ScheduledTask -TaskPath '\' -TaskName $specs[1].Name
-	Start-ScheduledTask -TaskPath '\' -TaskName $specs[0].Name
+	$mode = if ( $msi ) { 'MsiInstall' } else { 'PortableInstall' }
+	Invoke-CuppyLimitedRegistration $mode $root $powerShell $sid
 	Wait-CuppyMonitoring $specs $sid
-	Write-Output 'Cuppy is running and will start at sign-in. Double-click the cup near the clock to see active display blockers.'
+	Write-Output 'Cuppy is running. Use Startup apps to control sign-in and double-click the cup to see display blockers.'
 }
 
 if ( $MyInvocation.InvocationName -ne '.' ) {

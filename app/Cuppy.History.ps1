@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Sybre Waaijer, CyberWire B.V.
 # SPDX-License-Identifier: MIT
 
-function Get-CaffeinatedDataDirectory {
+function Get-CuppyDataDirectory {
 
-	$dir = Join-Path $env:LOCALAPPDATA 'Caffeinated'
+	$dir = Join-Path $env:LOCALAPPDATA 'Cuppy'
 
 	if ( -not (Test-Path -LiteralPath $dir) ) {
 		New-Item -ItemType Directory -Path $dir | Out-Null
@@ -12,13 +12,19 @@ function Get-CaffeinatedDataDirectory {
 	return $dir
 }
 
-function Get-CaffeinatedHistoryPath {
-	return (Join-Path (Get-CaffeinatedDataDirectory) 'sessions.json')
+function Get-CuppyHistoryPath {
+	return (Join-Path (Get-CuppyDataDirectory) 'sessions.json')
 }
 
-function Read-CaffeinatedHistory {
+function Test-CuppyHistoryTime {
+	param($Value)
 
-	$path = Get-CaffeinatedHistoryPath
+	return ($Value -is [datetime] -or ($Value -is [string] -and $null -ne ($Value -as [datetime])))
+}
+
+function Read-CuppyHistory {
+
+	$path = Get-CuppyHistoryPath
 
 	if ( -not (Test-Path -LiteralPath $path) ) {
 		return @{ lastStopped = $null; open = $null; sessions = @() }
@@ -37,14 +43,18 @@ function Read-CaffeinatedHistory {
 		$sessions = @($data.sessions)
 	}
 
+	# A damaged timestamp must not prevent the tray from loading the other records.
+	$lastStopped = if ( Test-CuppyHistoryTime $data.lastStopped ) { $data.lastStopped }
+	$open        = if ( $data.open -and (Test-CuppyHistoryTime $data.open.started) ) { $data.open }
+
 	return @{
-		lastStopped = $data.lastStopped
-		open        = $data.open
+		lastStopped = $lastStopped
+		open        = $open
 		sessions    = $sessions
 	}
 }
 
-function Save-CaffeinatedHistory {
+function Save-CuppyHistory {
 	param($History)
 
 	$payload = @{
@@ -52,15 +62,15 @@ function Save-CaffeinatedHistory {
 		open        = $History.open
 		sessions    = @($History.sessions | Select-Object -First 100)
 	}
-	$path = Get-CaffeinatedHistoryPath
+	$path = Get-CuppyHistoryPath
 	$json = $payload | ConvertTo-Json -Depth 8 -Compress
 	[IO.File]::WriteAllText( $path, $json )
 }
 
-function Start-CaffeinatedSteam {
+function Start-CuppySteam {
 	param($Holders)
 
-	$history = Read-CaffeinatedHistory
+	$history = Read-CuppyHistory
 
 	if ( $history.open ) { return }
 
@@ -68,11 +78,11 @@ function Start-CaffeinatedSteam {
 		started = (Get-Date).ToString( 'o' )
 		holders = @($Holders | ForEach-Object { $_.Image })
 	}
-	Save-CaffeinatedHistory $history
+	Save-CuppyHistory $history
 }
 
-function Stop-CaffeinatedSteam {
-	$history = Read-CaffeinatedHistory
+function Stop-CuppySteam {
+	$history = Read-CuppyHistory
 
 	if ( -not $history.open ) { return }
 
@@ -88,10 +98,10 @@ function Stop-CaffeinatedSteam {
 	$history.sessions    = @($session) + @($history.sessions)
 	$history.lastStopped = $session.stopped
 	$history.open        = $null
-	Save-CaffeinatedHistory $history
+	Save-CuppyHistory $history
 }
 
-function Format-CaffeinatedDuration {
+function Format-CuppyDuration {
 	param([datetime] $Started, [datetime] $Now)
 
 	$span = $Now - $Started

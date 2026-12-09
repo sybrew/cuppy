@@ -124,7 +124,8 @@ try {
 
 	# Replace distinct products in this family even when their versions match.
 	$upgrade           = '{E11DBBE3-E842-4056-842D-590E199C7754}'
-	$productCode       = Get-StableGuid "product/windows-x64/$Version"
+	# A distinct identity upgrades installations with independent logon triggers.
+	$productCode       = Get-StableGuid "product/windows-x64/on-demand/$Version"
 	$upgradeAttributes = 1 -bor 512  # MigrateFeatures and VersionMaxInclusive.
 
 	$properties = [ordered]@{

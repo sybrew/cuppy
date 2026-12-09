@@ -55,6 +55,39 @@ function Write-CuppyActivationError {
 	} catch { }
 }
 
+function Get-CuppyMsiArguments {
+	param([string] $Package, [string] $Log)
+
+	# Rebuilds of one version share a ProductCode. Refresh the cached MSI and
+	# replace equal-version files only when that exact product is installed.
+	$arguments = '/i "' + $Package + '" /passive /norestart'
+	$installer = New-Object -ComObject WindowsInstaller.Installer
+	$database  = $installer.OpenDatabase( $Package, 0 )
+
+	try {
+		$view = $database.OpenView( "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='ProductCode'" )
+
+		try {
+			[void] $view.Execute()
+			$product = $view.Fetch().StringData( 1 )
+		} finally {
+			[void] $view.Close()
+			[void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject( $view )
+		}
+
+		if ( $installer.ProductState( $product ) -eq 5 ) {
+			$arguments += ' REINSTALL=ALL REINSTALLMODE=vamus'
+		}
+	} finally {
+		[void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject( $database )
+		[void] [Runtime.InteropServices.Marshal]::FinalReleaseComObject( $installer )
+	}
+
+	if ( $Log ) { $arguments += ' /Liwear "' + $Log + '"' }
+
+	return $arguments
+}
+
 function Invoke-CuppyMsiInstall {
 	param([string] $Package, [string] $Log)
 
@@ -63,9 +96,7 @@ function Invoke-CuppyMsiInstall {
 	$start.WorkingDirectory = [Environment]::SystemDirectory
 	$start.UseShellExecute  = $false
 	$start.CreateNoWindow   = $true
-	$start.Arguments        = '/i "' + $Package + '" /passive /norestart'
-
-	if ( $Log ) { $start.Arguments += ' /Liwear "' + $Log + '"' }
+	$start.Arguments        = Get-CuppyMsiArguments $Package $Log
 
 	$msi = [Diagnostics.Process]::Start( $start )
 

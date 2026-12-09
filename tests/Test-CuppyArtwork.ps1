@@ -7,10 +7,10 @@ $root = Split-Path -Parent $PSScriptRoot
 Add-Type -Path (Join-Path $root 'windows\Cuppy.Support.cs') -ReferencedAssemblies System.Drawing
 $assets = Join-Path $root 'assets'
 $hot    = [Drawing.Bitmap]::new( (Join-Path $assets 'Cuppy.png') )
-$cold   = [Caffeinated.CupIcon]::Draw( 512, 0, 0, $false )
+$cold   = [Cuppy.CupIcon]::Draw( 512, 0, 0, $false )
 
 function Assert-CuppyAlignment {
-	param([Drawing.Bitmap] $Bitmap)
+	param([Drawing.Bitmap] $Bitmap, [switch] $Tray)
 
 	# Check the actual silhouette, including the steam and handle. The enamel
 	# is centered on the bowl, independently of the full icon's midpoint.
@@ -40,6 +40,14 @@ function Assert-CuppyAlignment {
 	if ( [Math]::Abs( $left + $right + 1 - $Bitmap.Width ) -gt 2 -or
 		[Math]::Abs( $top + $bottom + 1 - $Bitmap.Height ) -gt 2 ) {
 		throw 'The steaming silhouette must have equal opposing margins.'
+	}
+
+	if ( $Tray ) {
+		if ( $right - $left + 1 -lt 0.94 * $Bitmap.Width -or $bottom - $top + 1 -lt 0.89 * $Bitmap.Height ) {
+			throw 'The tray silhouette must use the full drawing without the application icon margins.'
+		}
+
+		return
 	}
 
 	if ( [Math]::Abs( ($markLeft + $markRight) / 2 - 212 ) -gt 1 -or
@@ -99,6 +107,37 @@ for ( $i = 0; $i -lt [BitConverter]::ToUInt16( $bytes, 4 ); $i++ ) {
 	}
 }
 
+# Inspect the PNG carried by the actual tray icon at the current Windows DPI.
+# The high-contrast window and tray can request the same frame in either order.
+foreach ( $contrast in $false, $true ) {
+	foreach ( $phase in 0..7 ) {
+		$window = [Cuppy.CupIcon]::Get( 'Steaming', $phase, $contrast )
+		$tray   = [Cuppy.CupIcon]::GetTray( 'Steaming', $phase, $contrast )
+
+		if ( [object]::ReferenceEquals( $window, $tray ) ) { throw 'Tray and window icons must be cached separately.' }
+
+		$icon = [IO.MemoryStream]::new()
+
+		try {
+			$tray.Save( $icon )
+			$data   = $icon.ToArray()
+			$offset = [BitConverter]::ToInt32( $data, 18 )
+			$length = [BitConverter]::ToInt32( $data, 14 )
+			$png    = [IO.MemoryStream]::new( $data, $offset, $length, $false )
+			$frame  = [Drawing.Bitmap]::new( $png )
+
+			try {
+				Assert-CuppyAlignment $frame -Tray
+			} finally {
+				$frame.Dispose()
+				$png.Dispose()
+			}
+		} finally {
+			$icon.Dispose()
+		}
+	}
+}
+
 foreach ( $size in 16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 128, 192, 256 ) {
 	if ( $sizes -notcontains $size ) { throw "Missing $size px icon." }
 }
@@ -130,7 +169,7 @@ foreach ( $state in 'cold', 'warm', 'steaming' ) {
 }
 
 function Assert-CuppyReadmeAnimation {
-	param([string] $Name, [int] $Size, [int] $BodyTop)
+	param([string] $Name, [int] $Width, [int] $Height, [int] $BodyTop)
 
 	$gif  = [Drawing.Image]::FromFile( (Join-Path $readme $Name) )
 	$hash = [Security.Cryptography.SHA256]::Create()
@@ -147,7 +186,7 @@ function Assert-CuppyReadmeAnimation {
 		$seen     = @()
 		$bodyHash = $null
 
-		if ( $gif.Width -ne $Size -or $gif.Height -ne $Size ) { throw "Incorrect dimensions for $Name." }
+		if ( $gif.Width -ne $Width -or $gif.Height -ne $Height ) { throw "Incorrect dimensions for $Name." }
 
 		foreach ( $phase in 0..7 ) {
 			[void] $gif.SelectActiveFrame( $time, $phase )
@@ -163,11 +202,16 @@ function Assert-CuppyReadmeAnimation {
 
 			try {
 				if ( $Name -eq 'cuppy.gif' ) {
-					Assert-CuppyReadmeTransparency $frame 224 11 5
-					$badge = $frame.GetPixel( 104, 137 )
+					Assert-CuppyReadmeTransparency $frame 224 11 21
+					$badge = $frame.GetPixel( 104, 153 )
 
-					# At the 48 px display size, the 32 px gutter occupies 6 px.
-					foreach ( $x in 224..255 ) {
+					# The bottom of the bowl fixes the baseline independently of the moving steam.
+					if ( -not $frame.GetPixel( 104, 222 ).A -or $frame.GetPixel( 104, 223 ).A ) {
+						throw 'Unexpected vertical position for the README header cup.'
+					}
+
+					# The extra 32 columns occupy 6 px beside the 48 px square.
+					foreach ( $x in 256..287 ) {
 						foreach ( $y in 0..255 ) {
 							if ( $frame.GetPixel( $x, $y ).A ) { throw 'Keep the right gutter transparent.' }
 						}
@@ -213,7 +257,7 @@ function Assert-CuppyReadmeAnimation {
 }
 
 # Check the stationary bowl below the last row touched by animated steam.
-Assert-CuppyReadmeAnimation 'cuppy.gif' 256 85
-Assert-CuppyReadmeAnimation 'cup-steaming.gif' 256 90
+Assert-CuppyReadmeAnimation 'cuppy.gif' 288 256 101
+Assert-CuppyReadmeAnimation 'cup-steaming.gif' 256 256 90
 
-Write-Output 'PASS centered silhouette, raised enamel, integrated handle, sixteen ICO sizes and both eight-frame README animations'
+Write-Output 'PASS full-scale centered tray, separate window icon, sixteen ICO sizes and both eight-frame README animations'

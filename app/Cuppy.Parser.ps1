@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Sybre Waaijer, CyberWire B.V.
 # SPDX-License-Identifier: MIT
 
-$script:CaffeinatedSections = @(
+$script:CuppySections = @(
 	'DISPLAY',
 	'SYSTEM',
 	'AWAYMODE',
@@ -10,12 +10,12 @@ $script:CaffeinatedSections = @(
 	'ACTIVELOCKSCREEN'
 )
 
-function ConvertFrom-CaffeinatedRequests {
+function ConvertFrom-CuppyRequests {
 	param([AllowEmptyString()][string] $Text)
 
 	$sections = @{}
 
-	foreach ( $name in $script:CaffeinatedSections ) {
+	foreach ( $name in $script:CuppySections ) {
 		$sections[$name] = New-Object System.Collections.Generic.List[object]
 	}
 
@@ -27,7 +27,7 @@ function ConvertFrom-CaffeinatedRequests {
 
 		if ( $line -match '^(DISPLAY|SYSTEM|AWAYMODE|EXECUTION|PERFBOOST|ACTIVELOCKSCREEN):$' ) {
 			if ( $pending ) {
-				Add-CaffeinatedHolder $sections[$current] $pending ''
+				Add-CuppyHolder $sections[$current] $pending ''
 				$pending = $null
 			}
 			$current = $Matches[1]
@@ -39,7 +39,7 @@ function ConvertFrom-CaffeinatedRequests {
 
 		if ( $line -match '^\[(PROCESS|DRIVER|SERVICE)\]\s*(.*)$' ) {
 			if ( $pending ) {
-				Add-CaffeinatedHolder $sections[$current] $pending ''
+				Add-CuppyHolder $sections[$current] $pending ''
 			}
 			$pending = @{ Kind = $Matches[1]; Image = $Matches[2].Trim() }
 
@@ -47,25 +47,25 @@ function ConvertFrom-CaffeinatedRequests {
 		}
 
 		if ( $pending ) {
-			Add-CaffeinatedHolder $sections[$current] $pending $line
+			Add-CuppyHolder $sections[$current] $pending $line
 			$pending = $null
 		}
 	}
 
 	if ( $pending -and $current ) {
-		Add-CaffeinatedHolder $sections[$current] $pending ''
+		Add-CuppyHolder $sections[$current] $pending ''
 	}
 
 	$result = @{}
 
-	foreach ( $name in $script:CaffeinatedSections ) {
+	foreach ( $name in $script:CuppySections ) {
 		$result.Add( $name, $sections[$name].ToArray() )
 	}
 
 	return $result
 }
 
-function Add-CaffeinatedHolder {
+function Add-CuppyHolder {
 	param($List, $Pending, [string] $Reason)
 
 	$List.Add( [pscustomobject]@{
@@ -75,9 +75,11 @@ function Add-CaffeinatedHolder {
 	} ) | Out-Null
 }
 
-function Resolve-CaffeinatedHolders {
-	param($Sections, [string[]] $Names = $script:CaffeinatedSections)
+function Resolve-CuppyHolders {
+	param($Sections, [string[]] $Names = $script:CuppySections)
 
+	# Only the tray looks up commands, using its own token and Windows session.
+	$session   = [Diagnostics.Process]::GetCurrentProcess().SessionId
 	$processes = $null
 	$resolved  = @{}
 
@@ -93,16 +95,22 @@ function Resolve-CaffeinatedHolders {
 			if ( $holder.Kind -eq 'PROCESS' ) {
 				# The path and reason from powercfg are still useful without a command line.
 				if ( $null -eq $processes ) {
-					$processes = @(
-						Get-CimInstance -ClassName Win32_Process -Property ExecutablePath, CommandLine -ErrorAction SilentlyContinue
-					)
+					try {
+						$processes = @(
+							Get-CimInstance -ClassName Win32_Process -Filter "SessionId = $session" `
+								-Property SessionId, ExecutablePath, CommandLine -ErrorAction Stop
+						)
+					} catch {
+						$processes = @()
+					}
 				}
 
-				$image   = [Caffeinated.DevicePaths]::ToDosPath( $image )
+				$image   = [Cuppy.DevicePaths]::ToDosPath( $image )
 				$matched = New-Object System.Collections.Generic.List[string]
 
 				foreach ( $process in $processes ) {
-					if ( $process.ExecutablePath -and ($process.ExecutablePath -ieq $image) -and $process.CommandLine ) {
+					if ( $process.SessionId -eq $session -and $process.ExecutablePath -and
+						$process.ExecutablePath -ieq $image -and $process.CommandLine ) {
 						$matched.Add( [string] $process.CommandLine )
 					}
 				}
@@ -139,13 +147,13 @@ function Get-CuppyDisplayRequests {
 	param([AllowEmptyString()][string] $Text)
 
 	# An unsupported output language must not turn a failed reading into an all-clear.
-	$block = [regex]::Match( $Text, '(?ims)^[ \t]*DISPLAY:[ \t]*\r?\n(.*?)(?=^[ \t]*[A-Z]+:[ \t]*\r?$|\z)' )
+	$block = [regex]::Match( $Text, '(?ms)^[ \t]*(?i:DISPLAY):[ \t]*\r?\n(.*?)(?=^[ \t]*[A-Z][A-Z0-9_]*:[ \t]*\r?$|\z)' )
 
 	if ( -not $block.Success ) {
 		throw 'Windows did not return a recognizable DISPLAY section. Cuppy expects English powercfg output.'
 	}
 
-	$sections    = ConvertFrom-CaffeinatedRequests $Text
+	$sections    = ConvertFrom-CuppyRequests $block.Value
 	$displayText = $block.Groups[1].Value.Trim()
 
 	if ( ($sections.DISPLAY.Count -eq 0 -and $displayText -ne 'None.') -or
@@ -153,5 +161,5 @@ function Get-CuppyDisplayRequests {
 		throw 'Cuppy could not read all the entries in the DISPLAY section.'
 	}
 
-	return Resolve-CaffeinatedHolders $sections -Names 'DISPLAY'
+	return @{ DISPLAY = $sections.DISPLAY }
 }

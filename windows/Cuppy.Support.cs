@@ -12,7 +12,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 
-namespace Caffeinated {
+namespace Cuppy {
 	public static class PowerQueries {
 		[DllImport( "kernel32.dll" )]
 		private static extern uint GetOEMCP();
@@ -176,6 +176,7 @@ namespace Caffeinated {
 	}
 
 	public static class CupIcon {
+		private const float ArtworkScale = 0.864f;
 		private static readonly Dictionary<string, Icon> Cache = new Dictionary<string, Icon>();
 
 		[DllImport( "user32.dll" )]
@@ -197,17 +198,27 @@ namespace Caffeinated {
 		}
 
 		public static Icon Get( string state, int frame, bool contrast ) {
+			return GetCached( state, frame, contrast, false );
+		}
+
+		public static Icon GetTray( string state, int frame, bool contrast ) {
+			return GetCached( state, frame, contrast, true );
+		}
+
+		private static Icon GetCached( string state, int frame, bool contrast, bool tray ) {
 
 			var waves = state == "Steaming" ? 3 : state == "Warm" ? 1 : 0;
 			var shown = waves == 3 ? frame % 8 : 0;
 			int size  = PixelSize();
-			var key   = size + ":" + waves + ":" + shown + ":" + contrast;
+			var key   = size + ":" + waves + ":" + shown + ":" + contrast + ":" + tray;
 			Icon icon;
 
 			if ( Cache.TryGetValue( key, out icon ) )
 				return icon;
 
-			using ( var bitmap = Draw( size, waves, shown, contrast ) ) {
+			// Only the notification area uses the full drawing. Keep the margins
+			// on the window icon, including its high-contrast variant.
+			using ( var bitmap = Draw( size, waves, shown, contrast, tray ? 1f : ArtworkScale ) ) {
 				icon = IconFrom( bitmap );
 			}
 
@@ -217,6 +228,10 @@ namespace Caffeinated {
 		}
 
 		public static Bitmap Draw( int size, int waves, int frame, bool contrast ) {
+			return Draw( size, waves, frame, contrast, ArtworkScale );
+		}
+
+		private static Bitmap Draw( int size, int waves, int frame, bool contrast, float scale ) {
 
 			var bitmap = new Bitmap( size, size );
 
@@ -224,7 +239,7 @@ namespace Caffeinated {
 				g.SmoothingMode   = SmoothingMode.AntiAlias;
 				g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 				g.Clear( Color.Transparent );
-				Paint( g, size, waves, frame, contrast );
+				Paint( g, size, waves, frame, contrast, scale );
 			}
 
 			return bitmap;
@@ -233,11 +248,10 @@ namespace Caffeinated {
 		private static readonly Color Ink = Color.FromArgb( 86, 88, 88 );
 		private static readonly Color Red = Color.FromArgb( 207, 32, 45 );
 
-		private static void Paint( Graphics g, int size, int waves, int frame, bool contrast ) {
+		private static void Paint( Graphics g, int size, int waves, int frame, bool contrast, float scale ) {
 
 			// Center the bounds of the cup, handle and all eight steam frames.
 			// Keep the same transform when the steam changes or disappears.
-			const float scale   = 0.864f;
 			const float centerX = 32.15625f;
 			const float centerY = 31.125f;
 			float unit          = size / 64f;

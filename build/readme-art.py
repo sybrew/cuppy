@@ -24,16 +24,18 @@ def build(source, destination):
 
     save_animation(steam, destination / "cup-steaming.gif")
 
-    # The README displays the header at 48 px. Scale its six-pixel right gutter
-    # and two-pixel optical shift with the artwork, keeping the cup square.
+    # Keep the 42 px drawing in its 48 px square. The title gap is outside
+    # that square, so changing the gap never rescales the cup.
     scale = size / 48
-    side = size - round(6 * scale)
+    side = round(42 * scale)
+    gutter = round(6 * scale)
     shift = round(2 * scale)
-    position = (shift, (size - side) // 2 - shift)
+    drop = round(3 * scale)
+    position = (shift, (size - side) // 2 - shift + drop)
     header = []
 
     for name in phases:
-        frame = Image.new("RGBA", (size, size))
+        frame = Image.new("RGBA", (size + gutter, size))
         frame.paste(render(name, side), position)
         header.append(frame)
 
@@ -41,13 +43,13 @@ def build(source, destination):
 
 
 def save_animation(steam, output):
-    size = steam[0].width
+    width, height = steam[0].size
 
     # Share one palette across the loop so the porcelain and enamel stay still.
-    atlas = Image.new("RGB", (size, size * len(steam)))
+    atlas = Image.new("RGB", (width, height * len(steam)))
 
     for i, frame in enumerate(steam):
-        atlas.paste(frame, (0, i * size))
+        atlas.paste(frame, (0, i * height))
 
     palette = atlas.quantize(colors=255, method=Image.Quantize.MEDIANCUT)
     rgb = palette.getpalette()[:765]

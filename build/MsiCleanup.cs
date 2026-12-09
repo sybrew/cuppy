@@ -5,10 +5,12 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 // Called only on full MSI removal. Do not execute anything from the payload,
 // load a user's profile, or follow a path supplied on the MSI command line.
@@ -75,6 +77,69 @@ internal static class MsiCleanup {
 		return state == 2 || state == 4; // Queued or running.
 	}
 
+	[DllImport( "advapi32.dll", CharSet = CharSet.Unicode )]
+	private static extern int RegOpenKeyEx(
+		SafeRegistryHandle parent, string name, int options, int access, out SafeRegistryHandle key
+	);
+
+	[DllImport( "advapi32.dll", CharSet = CharSet.Unicode )]
+	private static extern int RegQueryValueEx(
+		SafeRegistryHandle key, string name, IntPtr reserved, IntPtr type, IntPtr data, ref int size
+	);
+
+	private static RegistryKey OpenRunKey( string sid ) {
+
+		// The uninstall action runs as SYSTEM. Pin each component separately
+		// and open registry links themselves so a user cannot redirect cleanup.
+		const int openLink = 8, query = 1, set = 2, enumerate = 8, notFound = 2;
+		var path = new[] { sid, "Software", "Microsoft", "Windows", "CurrentVersion", "Run" };
+		var key  = RegistryKey.OpenBaseKey( RegistryHive.Users, RegistryView.Registry64 );
+
+		try {
+			foreach ( string part in path ) {
+				int access = query | ( part == "Run" ? set : enumerate );
+				SafeRegistryHandle handle;
+
+				if ( RegOpenKeyEx( key.Handle, part, openLink, access, out handle ) != 0 )
+					return null;
+
+				key.Dispose();
+				key = RegistryKey.FromHandle( handle );
+				int size = 0;
+
+				if ( RegQueryValueEx( handle, "SymbolicLinkValue", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, ref size ) != notFound )
+					return null;
+			}
+
+			var run = key;
+			key = null;
+
+			return run;
+		} finally {
+			if ( key != null )
+				key.Dispose();
+		}
+	}
+
+	private static void RemoveStartup( string sid, string root, Func<string, object> openRun ) {
+
+		try {
+			using ( dynamic key = openRun( sid ) ) {
+				if ( key == null ) return;
+
+				string expected = "\"" + Path.Combine( root, "Cuppy.exe" ) + "\" --startup";
+				string command  = key.GetValue( "Cuppy", null, RegistryValueOptions.DoNotExpandEnvironmentNames ) as string;
+
+				if ( command == expected && key.GetValueKind( "Cuppy" ) == RegistryValueKind.String )
+					key.DeleteValue( "Cuppy", false );
+			}
+		} catch ( IOException ) {
+			// A user can sign out or remove their value during commit.
+		} catch ( UnauthorizedAccessException ) {
+			// Respect the profile's permissions and finish removing the tasks.
+		}
+	}
+
 	private static void Stop( dynamic task ) {
 
 		if ( !Active( task ) ) return;
@@ -98,10 +163,11 @@ internal static class MsiCleanup {
 
 	internal static void Apply(
 		string mode, dynamic folder, string root, string host,
-		HashSet<string> stopped, Action<string[]> save
+		HashSet<string> stopped, Action<string[]> save, Func<string, object> openRun
 	) {
 
 		var names = new List<string>();
+		var users = new HashSet<string>();
 
 		foreach ( dynamic task in folder.GetTasks( 1 ) ) {
 			if ( Owned( task, root, host ) )
@@ -128,7 +194,7 @@ internal static class MsiCleanup {
 						task.Run( null );
 					} catch ( System.Runtime.InteropServices.COMException error ) {
 						// An interactive user may have signed out during removal.
-						// The original sign-in trigger is still registered.
+						// The account's startup entry is still registered.
 						if ( error.ErrorCode != unchecked( (int) 0x80041320 ) )
 							throw;
 					}
@@ -136,8 +202,12 @@ internal static class MsiCleanup {
 			} else if ( mode == "unregister" ) {
 				Stop( task );
 				folder.DeleteTask( name, 0 );
+				users.Add( name.Substring( name.IndexOf( '-' ) + 1 ) );
 			}
 		}
+
+		foreach ( string sid in users )
+			RemoveStartup( sid, root, openRun );
 	}
 
 	[STAThread]
@@ -176,7 +246,7 @@ internal static class MsiCleanup {
 
 				Apply(
 					args[0], (object) folder, root, host, stopped,
-					names => key.SetValue( "Stopped", names, RegistryValueKind.MultiString )
+					names => key.SetValue( "Stopped", names, RegistryValueKind.MultiString ), OpenRunKey
 				);
 
 				if ( args[0] != "stop" )

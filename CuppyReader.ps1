@@ -21,7 +21,7 @@ if ( -not $CuppyWorker ) {
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $root 'app\Cuppy.Parser.ps1')
 
-$mutex = New-Object Threading.Mutex $false, 'Local\CaffeinatedReader'
+$mutex = New-Object Threading.Mutex $false, 'Local\CuppyReader'
 $owns  = $false
 
 try {
@@ -34,7 +34,7 @@ if ( -not $owns ) { return }
 
 Add-Type -Path (Join-Path $root 'windows\Cuppy.Support.cs') -ReferencedAssemblies @('System.Drawing')
 
-function New-CaffeinatedPipe {
+function New-CuppyPipe {
 
 	$sid      = [Security.Principal.WindowsIdentity]::GetCurrent().User
 	$security = New-Object System.IO.Pipes.PipeSecurity
@@ -54,10 +54,10 @@ function New-CaffeinatedPipe {
 	)
 }
 
-function Send-CaffeinatedSnapshot {
+function Send-CuppySnapshot {
 	param([string] $Json)
 
-	$pipe = New-CaffeinatedPipe
+	$pipe = New-CuppyPipe
 	$wait = $null
 
 	try {
@@ -85,7 +85,7 @@ function Send-CaffeinatedSnapshot {
 	}
 }
 
-function Get-CaffeinatedSnapshotJson {
+function Get-CuppySnapshotJson {
 
 	$snapshot = @{
 		taken    = (Get-Date).ToString( 'o' )
@@ -95,7 +95,7 @@ function Get-CaffeinatedSnapshotJson {
 	}
 
 	try {
-		$raw = [Caffeinated.PowerQueries]::DisplayRequests()
+		$raw = [Cuppy.PowerQueries]::DisplayRequests()
 		$snapshot.sections = Get-CuppyDisplayRequests $raw
 	} catch {
 		$snapshot.ok       = $false
@@ -106,16 +106,16 @@ function Get-CaffeinatedSnapshotJson {
 	return ($snapshot | ConvertTo-Json -Depth 8 -Compress)
 }
 
-$latest = Get-CaffeinatedSnapshotJson
+$latest = Get-CuppySnapshotJson
 $due    = (Get-Date).AddSeconds( 2 )
 
 while ( $true ) {
 	if ( (Get-Date) -ge $due ) {
-		$latest = Get-CaffeinatedSnapshotJson
+		$latest = Get-CuppySnapshotJson
 		$due    = (Get-Date).AddSeconds( 2 )
 	}
 
-	Send-CaffeinatedSnapshot $latest
+	Send-CuppySnapshot $latest
 
-	if ( $env:CAFFEINATED_ONCE -eq '1' ) { break }
+	if ( $env:CUPPY_ONCE -eq '1' ) { break }
 }

@@ -19,9 +19,11 @@ jobs:
     runs-on: windows-2025
     outputs:
       version: ${{ steps.version.outputs.number }}
+      commit: ${{ steps.source.outputs.commit }}
       artifact: ${{ steps.packages.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: source
         with:
           persist-credentials: false
       - name: Check the release version
@@ -96,6 +98,7 @@ jobs:
       contents: write
     env:
       VERSION: ${{ needs.build.outputs.version }}
+      TESTED_COMMIT: ${{ needs.build.outputs.commit }}
     steps:
       - name: Download the tested packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -122,6 +125,14 @@ jobs:
           stem="Cuppy-$VERSION-windows-x64"
           files=("$stem-setup.exe" "$stem.msi" "$stem-portable.zip")
           sha256sum "${files[@]}" | cmp - SHA256SUMS.txt
+
+          # A rerun may outlive its original tag. Resolve annotated and lightweight
+          # tags to the commit that would receive these tested packages.
+          current=$(gh api "repos/$GH_REPO/commits/tags/$GITHUB_REF_NAME" --jq .sha)
+          if [[ -z "$TESTED_COMMIT" || "$current" != "$TESTED_COMMIT" ]]; then
+            echo "::error::The tag no longer points to the tested commit."
+            exit 1
+          fi
 
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
             --title "Cuppy $VERSION" --generate-notes "${files[@]}" SHA256SUMS.txt

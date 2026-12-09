@@ -8,6 +8,33 @@ $ErrorActionPreference = 'Stop'
 $cleanup = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\build\MsiCleanup.cs') -Raw
 $fixture = @'
 public static class CuppyCleanupFixture {
+	public sealed class RunKey : IDisposable {
+		public string Command;
+		public RegistryValueKind Kind = RegistryValueKind.String;
+
+		public object GetValue( string name, object fallback, RegistryValueOptions options ) {
+
+			Assert( name == "Cuppy" && options == RegistryValueOptions.DoNotExpandEnvironmentNames );
+
+			return Command;
+		}
+
+		public RegistryValueKind GetValueKind( string name ) {
+
+			Assert( name == "Cuppy" );
+
+			return Kind;
+		}
+
+		public void DeleteValue( string name, bool required ) {
+
+			Assert( name == "Cuppy" );
+			Command = null;
+		}
+
+		public void Dispose() {}
+	}
+
 	public sealed class Task {
 		public string Name;
 		public int State;
@@ -108,8 +135,19 @@ public static class CuppyCleanupFixture {
 			2
 		);
 		var saved = new HashSet<string>();
+		string command = "\"" + Path.Combine( root, "Cuppy.exe" ) + "\" --startup";
+		var run        = new RunKey { Command = command };
+		var portable   = new RunKey { Command = "\"C:\\Other\\Cuppy.exe\" --startup" };
+		var visited    = new List<string>();
+		Func<string, object> openRun = sid => {
+			visited.Add( sid );
 
-		MsiCleanup.Apply( "stop", f, root, ps, new HashSet<string>(), state => { saved = new HashSet<string>( state ); } );
+			return sid == user ? run : portable;
+		};
+
+		MsiCleanup.Apply(
+			"stop", f, root, ps, new HashSet<string>(), state => { saved = new HashSet<string>( state ); }, openRun
+		);
 		Assert(
 			saved.SetEquals( new[] { reader.Name, legacy.Name } )
 			&& reader.Stops == 1 && quitTray.Stops == 0 && foreign.Stops == 0 && wrongMode.Stops == 0
@@ -118,14 +156,24 @@ public static class CuppyCleanupFixture {
 		// Even a forged or stale journal entry cannot activate a foreign task.
 		saved.Add( foreign.Name );
 		foreign.State = 3;
-		MsiCleanup.Apply( "restore", f, root, ps, saved, null );
+		MsiCleanup.Apply( "restore", f, root, ps, saved, null, openRun );
 		Assert(
 			reader.Runs == 1 && legacy.Runs == 1 && quitTray.Runs == 0 && foreign.Runs == 0
-			&& f.Tasks.Count == 5
+			&& f.Tasks.Count == 5 && visited.Count == 0
 		);
 
-		MsiCleanup.Apply( "unregister", f, root, ps, saved, null );
+		MsiCleanup.Apply( "unregister", f, root, ps, saved, null, openRun );
 		Assert( f.Tasks.Count == 2 && f.Tasks.ContainsKey( foreign.Name ) && f.Tasks.ContainsKey( wrongMode.Name ) );
+		Assert( visited.Count == 2 && visited.Contains( user ) && visited.Contains( other2 ) );
+		Assert( run.Command == null && portable.Command == "\"C:\\Other\\Cuppy.exe\" --startup" );
+
+		// A lookalike value of a different type and an unloaded hive must be safe.
+		run.Command = command;
+		run.Kind    = RegistryValueKind.ExpandString;
+		Add( f, user, true, Path.Combine( root, "Cuppy.exe" ), "--reader", 3 );
+		Add( f, other2, false, Path.Combine( root, "Cuppy.exe" ), "--tray", 3 );
+		MsiCleanup.Apply( "unregister", f, root, ps, saved, null, sid => sid == user ? run : null );
+		Assert( run.Command == command && f.Tasks.Count == 2 );
 	}
 }
 '@
@@ -133,4 +181,4 @@ public static class CuppyCleanupFixture {
 Add-Type -TypeDefinition ($cleanup + [Environment]::NewLine + $fixture) -ReferencedAssemblies 'System.Core', 'Microsoft.CSharp'
 [CuppyCleanupFixture]::Verify()
 
-Write-Output 'PASS owned MSI tasks stop before removal, selective rollback and commit cleanup preserve other tasks'
+Write-Output 'PASS MSI task rollback and per-account cleanup of owned tasks and startup entries'

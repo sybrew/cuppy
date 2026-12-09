@@ -5,13 +5,13 @@ $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'app\Cuppy.Ui.ps1')
-Import-CaffeinatedTypes
+Import-CuppyTypes
 
 function Assert-WindowTest( $Condition, $Message ) {
 	if ( -not $Condition ) { throw $Message }
 }
 
-$window = [Caffeinated.BlockerWindow]::new()
+$window = [Cuppy.BlockerWindow]::new()
 
 try {
 	$initial = $window.GetType().GetMethod( 'InitialBounds', [Reflection.BindingFlags]'Static,NonPublic' )
@@ -30,7 +30,7 @@ try {
 	$message = $list.Controls | Where-Object { $_ -is [Windows.Forms.Label] }
 	Set-CuppyWindowContent $window $null
 	Assert-WindowTest ($message.Text -match 'Waiting') 'Missing data must show the pending state.'
-	Assert-WindowTest (@(Get-CaffeinatedSectionItems $null 'DISPLAY').Count -eq 0) 'Missing data must contain zero requests.'
+	Assert-WindowTest (@(Get-CuppySectionItems $null 'DISPLAY').Count -eq 0) 'Missing data must contain zero requests.'
 
 	$process = [pscustomobject]@{
 		Kind     = 'PROCESS'
@@ -100,22 +100,41 @@ try {
 	$card = $list.Controls | Where-Object { $_ -is [Windows.Forms.Panel] }
 	Assert-WindowTest ($card.Width -le $list.Width) 'The blocker overflowed the narrow window.'
 
+	# Use an unshown menu and a test history. Device names are not file paths.
+	function Read-CuppyHistory { return @{ lastStopped = $null } }
+
+	$driver.Image     = 'Display <USB> (USB\VID_1234&PID_5678\001)'
+	$service          = @{ Kind = 'SERVICE'; Image = 'Video\Output' }
+	$script:snapshot  = @{ ok = $true; taken = (Get-Date).ToString( 'o' ); sections = @{ DISPLAY = @($process, $driver, $service) } }
+	$script:tray      = @{ ContextMenuStrip = [Windows.Forms.ContextMenuStrip]::new() }
+	$script:themeMode = 'Light'
+
+	try {
+		Update-CuppyMenu
+		$labels = $script:tray.ContextMenuStrip.Items.Text
+		Assert-WindowTest ($labels -ccontains 'Display: Display.exe') 'The menu must shorten executable paths.'
+		Assert-WindowTest ($labels -ccontains 'Display: Display <USB> (USB\VID_1234&&PID_5678\001)') 'Lost driver name or literal ampersand.'
+		Assert-WindowTest ($labels -ccontains 'Display: Video\Output') 'The menu must preserve service names.'
+	} finally {
+		$script:tray.ContextMenuStrip.Dispose()
+	}
+
 	# Exercise the tray refresh path with no connection and with a stale hold.
 	# Neither observation can start or end the user's recorded session.
-	function Read-CaffeinatedHistory { throw 'Unknown reader state touched session history.' }
+	function Read-CuppyHistory { throw 'Unknown reader state touched session history.' }
 
 	$script:form       = $window
 	$script:tray       = [pscustomobject]@{ Icon = $null; Text = '' }
 	$script:themeMode  = 'Light'
 	$script:steamFrame = 0
 	$script:shared     = @{ snapshot = $null }
-	Refresh-CaffeinatedView
+	Refresh-CuppyView
 	Assert-WindowTest (
 		$script:state -eq 'Cold' -and $script:tray.Text -match 'Waiting'
 	) 'Missing data produced an active tray state.'
 	$fixture.taken          = (Get-Date).AddSeconds( -30 ).ToString( 'o' )
 	$script:shared.snapshot = $fixture
-	Refresh-CaffeinatedView
+	Refresh-CuppyView
 	Assert-WindowTest (
 		$script:state -eq 'Cold' -and $script:tray.Text -match 'unavailable'
 	) 'Stale data produced an active tray state.'

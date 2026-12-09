@@ -52,6 +52,49 @@ foreach ( $reader in $false, $true ) {
 	Assert-CuppyTest (-not (Test-CuppyTaskMatch $task $spec $sid -AllowLegacy)) 'Must preserve a foreign legacy task'
 }
 
+# Model registration without creating tasks on the developer's machine.
+& {
+	$worker = [pscustomobject]@{
+		Definition = @{ Triggers = @{ Count = 0 } }
+		Descriptor = ''
+	}
+	$folder = [pscustomobject]@{}
+	Add-Member -InputObject $worker -MemberType ScriptMethod -Name SetSecurityDescriptor -Value {
+		param($Descriptor, $Flags)
+
+		if ( $Flags -ne 0x10 ) { throw 'Unexpected principal permissions' }
+		$this.Descriptor = $Descriptor
+	}
+	Add-Member -InputObject $folder -MemberType ScriptMethod -Name GetTask -Value {
+		param($Name)
+
+		if ( $Name -ne $spec.Name ) { throw 'Wrong task' }
+
+		return $worker
+	}
+
+	function New-ScheduledTaskAction { return 'action' }
+	function New-ScheduledTaskPrincipal { return 'principal' }
+	function New-ScheduledTaskSettingsSet { return 'settings' }
+	function Register-ScheduledTask {
+		param($TaskPath, $TaskName, $Action, $Description, $Principal, $Settings, [switch] $Force)
+
+		if ( $args.Count -or $TaskName -ne $spec.Name -or $TaskPath -ne '\' -or -not $Force ) {
+			throw 'Worker registration must replace any prior logon trigger and omit all triggers.'
+		}
+	}
+
+	foreach ( $reader in $false, $true ) {
+		$spec = Get-CuppyTaskSpec $path $sid $reader
+		Register-CuppyWorker $spec $sid $folder
+		$acl = [Security.AccessControl.RawSecurityDescriptor]::new( $worker.Descriptor )
+		$user = @($acl.DiscretionaryAcl | Where-Object { $_.SecurityIdentifier.Value -eq $sid })
+		Assert-CuppyTest (
+			$user.Count -eq 1 -and $user[0].AccessMask -eq 0x1200a9 -and $user[0].AceType -eq 'AccessAllowed'
+		) 'The limited account must have only read and execute access to both workers'
+	}
+}
+
 foreach ( $name in Get-CuppyRuntimeFiles ) {
 	Assert-CuppyTest ([IO.File]::Exists( (Join-Path $root $name) )) "Runtime manifest references missing $name"
 }
@@ -106,13 +149,19 @@ try {
 	# provider below lives entirely in memory. No real Start or Apps entries.
 	& {
 		$key      = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CuppyPortable'
-		$oldKey   = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Caffeinated'
 		$registry = @{}
+		$run      = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+		$startup  = @{}
+
+		$msiPath    = Join-Path ([Environment]::GetFolderPath( 'ProgramFiles' )) 'Cuppy\Cuppy.exe'
+		$msiCommand = '"' + $msiPath + '" --startup'
 
 		function Test-Path {
 			param($LiteralPath)
 
-			if ( $LiteralPath -eq $oldKey ) { return $false }
+			if ( $LiteralPath -eq $run ) { return $true }
+			if ( $LiteralPath -eq 'HKLM:\SOFTWARE\Cuppy' ) { return $msiKey }
+			if ( $LiteralPath -eq $msiPath ) { return $msiFile }
 
 			if ( $LiteralPath -ne $key ) { throw 'Unexpected registry key' }
 
@@ -128,9 +177,58 @@ try {
 		function New-ItemProperty {
 			param($LiteralPath, $Name, $Value, $PropertyType, [switch]$Force)
 
+			if ( $LiteralPath -eq $run ) {
+				if ( $Name -cne 'Cuppy' -or $PropertyType -ne 'String' -or $Force -or $startup.ContainsKey( $Name ) ) {
+					throw 'Setup must add one Run entry without replacing an existing entry.'
+				}
+				$startup[$Name] = $Value
+
+				return
+			}
+
 			if ( $LiteralPath -ne $key ) { throw 'Unexpected registry key' }
 
 			$registry[$Name] = $Value
+		}
+
+		function Get-ItemProperty {
+			param($LiteralPath, $Name, $ErrorAction)
+
+			if ( $LiteralPath -ne $run -or $Name -cne 'Cuppy' ) { throw 'Unexpected startup query' }
+
+			if ( $startup.ContainsKey( $Name ) ) { return $startup }
+		}
+
+		function Get-Item {
+			param($LiteralPath)
+
+			if ( $LiteralPath -ne $run ) { throw 'Unexpected Run key lookup' }
+			$item = [pscustomobject]@{ Kind = $kind }
+			Add-Member -InputObject $item -MemberType ScriptMethod -Name GetValueKind -Value {
+				param($Name)
+
+				if ( $Name -cne 'Cuppy' ) { throw 'Unexpected startup name' }
+
+				return $this.Kind
+			}
+
+			return $item
+		}
+
+		function Set-ItemProperty {
+			param($LiteralPath, $Name, $Value)
+
+			if ( $LiteralPath -ne $run -or $Name -cne 'Cuppy' -or $startup.Cuppy -cne $msiCommand ) {
+				throw 'Unexpected startup replacement'
+			}
+			$startup[$Name] = $Value
+		}
+
+		function Remove-ItemProperty {
+			param($LiteralPath, $Name)
+
+			if ( $LiteralPath -ne $run -or $Name -cne 'Cuppy' ) { throw 'Unexpected startup removal' }
+			$startup.Remove( $Name )
 		}
 
 		function Get-ItemPropertyValue {
@@ -164,6 +262,9 @@ try {
 			Set-CuppyUserRegistration 'PortableInstall' $portable $ps $temporary
 			$new      = $shell.CreateShortcut( $testLink )
 			$launcher = Join-Path $portable 'Cuppy.exe'
+			$command  = '"' + $launcher + '" --startup'
+			Assert-CuppyTest ($startup.Cuppy -ceq $command) 'Portable setup must add the silent sign-in command'
+			Set-CuppyUserRegistration 'PortableInstall' $portable $ps $temporary
 			Assert-CuppyTest ($new.TargetPath -eq $launcher -and -not $new.Arguments) 'Start must open the installed GUI launcher'
 			Assert-CuppyTest (
 				$registry.UninstallString -eq ('"' + $launcher + '" --uninstall')
@@ -173,8 +274,49 @@ try {
 			) 'Apps must display the installed launcher version'
 			Set-CuppyUserRegistration 'PortableRemove' $portable $ps $temporary
 			Assert-CuppyTest (
-				$registry.Count -eq 0 -and -not [IO.File]::Exists( $testLink )
+				$registry.Count -eq 0 -and $startup.Count -eq 0 -and -not [IO.File]::Exists( $testLink )
 			) 'Uninstall must clear owned Start and Apps entries'
+			Set-CuppyUserRegistration 'MsiInstall' $portable $ps $temporary
+			Set-CuppyUserRegistration 'MsiInstall' $portable $ps $temporary
+			Assert-CuppyTest ($startup.Cuppy -ceq $command) 'MSI setup must keep a single silent startup entry'
+			$startup.Cuppy = 'another command'
+			$rejected      = $false
+
+			try {
+				Set-CuppyUserRegistration 'MsiInstall' $portable $ps $temporary
+			} catch {
+				$rejected = $_.Exception.Message -like 'Another Startup apps entry*'
+			}
+
+			Set-CuppyUserRegistration 'PortableRemove' $portable $ps $temporary
+			Assert-CuppyTest ($rejected -and $startup.Cuppy -eq 'another command') 'Preserve unrelated startup entries'
+
+			# Signing out during MSI removal leaves this account's startup value behind.
+			foreach ( $case in 'registered', 'present', 'expandable', 'foreign' ) {
+				$msiKey   = $case -eq 'registered'
+				$msiFile  = $case -eq 'present'
+				$kind     = if ( $case -eq 'expandable' ) { 'ExpandString' } else { 'String' }
+				$original = if ( $case -eq 'foreign' ) { $msiCommand + ' extra' } else { $msiCommand }
+				$startup.Cuppy = $original
+				$rejected      = $false
+
+				try {
+					Set-CuppyStartup 'PortableInstall' $launcher
+				} catch {
+					$rejected = $_.Exception.Message -like 'Another Startup apps entry*'
+				}
+
+				Assert-CuppyTest ($rejected -and $startup.Cuppy -ceq $original) "Preserve $case startup entry"
+			}
+
+			$msiKey        = $false
+			$msiFile       = $false
+			$kind          = 'String'
+			$startup.Cuppy = $msiCommand
+			Set-CuppyUserRegistration 'PortableInstall' $portable $ps $temporary
+			Assert-CuppyTest ($startup.Cuppy -ceq $command) 'Replace an orphaned MSI startup entry with portable startup'
+			Set-CuppyUserRegistration 'PortableRemove' $portable $ps $temporary
+			Assert-CuppyTest ($startup.Count -eq 0) 'Remove the migrated startup entry with portable setup'
 		} finally {
 			[IO.File]::Delete( $testLink )
 		}

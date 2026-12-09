@@ -314,7 +314,7 @@ static class DisplayProbe {
 		throw 'Incorrect MSI upgrade or downgrade detection range.'
 	}
 
-	$identity = [Text.Encoding]::UTF8.GetBytes( "sybrew/cuppy/msi/product/windows-x64/$Version" )
+	$identity = [Text.Encoding]::UTF8.GetBytes( "sybrew/cuppy/msi/product/windows-x64/on-demand/$Version" )
 	$stream   = [IO.MemoryStream]::new( $identity )
 
 	try {

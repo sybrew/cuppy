@@ -19,7 +19,7 @@ if ( [BitConverter]::ToUInt16( $pe, $header + 24 + 68 ) -ne 2 ) {
 }
 
 $worker = @'
-param([switch] $CuppyWorker, [switch] $Open)
+param([switch] $CuppyWorker, [switch] $Open, [switch] $Startup)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -Name ConsoleProbe -Namespace CuppyTest -MemberDefinition '
@@ -32,6 +32,8 @@ $console = [CuppyTest.ConsoleProbe]::GetConsoleWindow()
 if ( -not $CuppyWorker -or $console -ne [IntPtr]::Zero ) { exit 23 }
 
 if ( $Open ) { exit 41 }
+
+if ( $Startup ) { exit 42 }
 
 [IO.File]::WriteAllText( (Join-Path $PSScriptRoot 'observed'), [string]$PID )
 Start-Sleep -Seconds 30
@@ -110,6 +112,10 @@ try {
 	$p = Start-Process -FilePath $exe -ArgumentList '--open' -PassThru -Wait -WindowStyle Hidden
 
 	if ( $p.ExitCode -ne 41 ) { throw 'The Start action lost the worker exit code.' }
+
+	$p = Start-Process -FilePath $exe -ArgumentList '--startup' -PassThru -Wait -WindowStyle Hidden
+
+	if ( $p.ExitCode -ne 42 ) { throw 'Sign-in must use the silent startup worker without a console.' }
 
 	Write-Output 'PASS tray and reader have no console, outlive the invoking terminal, and stop with their own scheduler launcher'
 } finally {

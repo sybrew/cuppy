@@ -18,9 +18,17 @@ The Windows downloads are unsigned. To check the setup EXE, run the following co
 Get-FileHash -Algorithm SHA256 .\Cuppy-1.0.0-windows-x64-setup.exe
 ```
 
+## Control startup
+
+Open **Settings → Apps → Startup** or **Task Manager → Startup apps**. The **Cuppy** switch controls both the tray and the display reader at your next sign-in. Turning it off leaves the current session running. You can open **Cuppy** from Start at any time without changing the switch.
+
+Setup registers one command, `"…\Cuppy.exe" --startup`, under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Windows decides whether to run it. The command starts two on-demand tasks for your account. The tray runs with normal permissions and the reader runs elevated. Neither task has a sign-in trigger. Running **Set up Cuppy** starts monitoring immediately and preserves your startup preference.
+
 ## Verify the installation
 
 Double-click the cup in the notification area to open Cuppy. If the reader can reach Windows and no display request is active, the window says so. A reader error has a separate message. To compare the list with Windows, open an elevated Windows PowerShell window and run `powercfg /requests`. Look under **DISPLAY**. Requests under **SYSTEM** alone should leave the page empty.
+
+The elevated reader sends display requests to the tray without collecting command lines. The tray looks up matching commands in your Windows session with your normal permissions. A process can hold a display request even if its command line is unavailable. Check command lines for private information before sharing a screenshot.
 
 Closing the window keeps the tray running. Right-click the cup and choose **Exit** to stop the tray for this session. The separate reader continues until sign-out or uninstall. Open **Cuppy** from Start to restart the tray.
 
@@ -34,10 +42,12 @@ If Windows Installer cannot install the files, the setup EXE offers to open the 
 
 ## Repair, upgrade or remove
 
-- **EXE or MSI** — Run the setup EXE to upgrade and start monitoring immediately. Windows Installer can repair installed files. **Set up Cuppy** repairs sign-in tasks or enables monitoring for another administrator account. Use **Installed apps → Cuppy → Uninstall** to remove the package and its registered tasks across accounts.
+- **EXE or MSI** — Run the setup EXE to upgrade or replace a build of the same version and start monitoring. Windows Installer can repair installed files. Run **Set up Cuppy** in each additional administrator account to register or update its startup command and tasks. Use **Installed apps → Cuppy → Uninstall** to remove the package and its registered tasks across accounts. Uninstall removes the startup entry for loaded profiles. An account signed out during removal may retain an inactive entry.
 - **Portable or source** — Open `Cuppy.exe` from the extracted version to refresh the protected copy and sign-in tasks. Use **Installed apps → Cuppy (portable setup) → Uninstall** before switching to the MSI or EXE. This removes the copy installed for your account.
 
-Session history stays in `%LOCALAPPDATA%\Caffeinated\sessions.json`. Delete that file after uninstall if you want to discard the recorded holder paths and times. The setup EXE also caches its MSI in `%LOCALAPPDATA%\Cuppy\InstallerCache` for repair. If you launched the EXE already elevated, it uses `%ProgramFiles%\Cuppy Installer Cache`. You can delete the cache after uninstalling.
+Session history stays in `%LOCALAPPDATA%\Cuppy\sessions.json`. If an earlier build saved history in a different folder, exit Cuppy and copy its `sessions.json` into `%LOCALAPPDATA%\Cuppy` before starting the new build. Keep any existing file at the destination. After uninstalling, you can delete the file to discard the recorded holder paths and times.
+
+The setup EXE caches its MSI in `%LOCALAPPDATA%\Cuppy\InstallerCache` for repair. If you launched the EXE already elevated, it uses `%ProgramFiles%\Cuppy Installer Cache`. You can delete the cache after uninstalling.
 
 ## Build the Windows downloads
 
@@ -53,12 +63,14 @@ The release version is pinned in `VERSION`. To verify a release, download its se
 
 The source checkout includes the windowless launcher so users can open it directly. After changing `VERSION`, the launcher source or its icon, regenerate it with `powershell.exe -NoProfile -File .\build\Build-CuppyLauncher.ps1`. The release builder verifies the MSI payload against the ZIP and checks that the EXE embeds the same MSI offered separately.
 
-The app and installer share one cup drawing. If you change it, run `powershell.exe -NoProfile -File .\build\New-CuppyIcon.ps1 -Readme` before building. This also regenerates both 256×256 README GIFs. The header displays at 48×48 with 6 pixels of extra space on the right. The tray-state table displays its own animation at 40×40. Updating the README artwork requires Python with Pillow.
+The tray uses the full cup drawing. The window, installer and README retain their own margins around the same center. After changing the drawing, run `powershell.exe -NoProfile -File .\build\New-CuppyIcon.ps1 -Readme` and rebuild the launcher. The artwork script requires Python with Pillow for the README. The 288×256 header GIF displays at 54×48, including 6 pixels of transparent space on the right. The tray-state table displays a separate 256×256 animation at 40×40.
 
-For a manual sign-in test, use a disposable Windows desktop with UAC enabled. Run the setup EXE, confirm the cup is in the tray when setup finishes, then sign out and back in. Double-click the cup and compare its list with **DISPLAY** in `powercfg /requests`. Quit the tray and reopen it from Start. Uninstall and verify that the two Cuppy tasks and the Start entries disappear. Repeat with the portable ZIP to check that removing it leaves your original extracted folder alone.
+For a manual sign-in test, use a disposable Windows desktop with UAC enabled. Install Cuppy and confirm that the cup appears. Disable **Cuppy** in Startup apps and sign out and back in. Both account tasks should stay idle until you open Cuppy from Start. Re-enable startup and sign in again. Confirm that both tasks run, the tray appears and the blocker window stays closed. Double-click the cup and compare its list with **DISPLAY** in `powercfg /requests`. Uninstall and check that both tasks, the startup entry and the Start shortcuts disappear. Repeat with the portable ZIP and check that uninstall leaves the extracted folder alone.
 
 ## Prepare a GitHub release
 
 Run **Build Windows packages** manually to test a build and download its workflow artifact. The Windows runner compiles the launcher, tests the app and exercises MSI installation, upgrade, repair and removal. Manual runs leave GitHub Releases unchanged.
 
-Pushing a numeric version tag such as `v1.0.0` or `1.0.0` runs the same checks. The tag must match `VERSION`. A separate job verifies the three tested downloads against the workflow’s `SHA256SUMS.txt` and attaches all four files to a draft with generated notes. Review the notes and attachments in GitHub Releases before publishing. Reruns leave an existing draft or published release unchanged.
+Push one tag, either `v1.0.0` or `1.0.0`, matching `VERSION` on the commit you want to release. The workflow runs the same checks, verifies the three tested downloads against `SHA256SUMS.txt` and confirms the tag still points to the tested commit. It attaches all four files to an unpublished draft with generated notes.
+
+Review the draft before publishing. Confirm that the setup EXE, MSI, portable ZIP and checksum file all came from the same workflow run. Reruns leave existing drafts and published releases unchanged. If an upload failed partway through, use the artifact from that run to complete the draft.

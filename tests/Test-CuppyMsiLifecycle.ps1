@@ -23,11 +23,19 @@ if ( -not ([Security.Principal.WindowsPrincipal]::new( $identity )).IsInRole( [S
 
 if ( -not [Environment]::Is64BitProcess ) { throw 'Use 64-bit Windows PowerShell.' }
 
+. (Join-Path $PSScriptRoot '..\build\Install-CuppyPayload.ps1')
+
 $root      = Join-Path ([Environment]::GetFolderPath( 'ProgramFiles' )) 'Cuppy'
 $menu      = [Environment]::GetFolderPath( 'CommonPrograms' )
 $marker    = 'HKLM:\SOFTWARE\Cuppy'
 $sid       = $identity.User.Value
 $taskNames = @("Cuppy-$sid", "CuppyReader-$sid")
+$run       = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$command   = '"' + (Join-Path $root 'Cuppy.exe') + '" --startup'
+
+if ( Get-ItemProperty -LiteralPath $run -Name Cuppy -ErrorAction SilentlyContinue ) {
+	throw 'Refusing to replace an existing Cuppy startup entry.'
+}
 
 foreach ( $path in @($root, $marker, (Join-Path $menu 'Cuppy.lnk'), (Join-Path $menu 'Set up Cuppy.lnk')) ) {
 	if ( Test-Path -LiteralPath $path ) {
@@ -143,19 +151,33 @@ function Add-TestCuppyTaskFixtures {
 
 	# Register realistic actions without starting a GUI on the CI runner.
 	. (Join-Path $root 'Setup.ps1')
+	$scheduler = New-Object -ComObject Schedule.Service
+	$scheduler.Connect()
+	$folder = $scheduler.GetFolder( '\' )
 
 	foreach ( $isReader in @($false, $true) ) {
-		$spec      = Get-CuppyTaskSpec $root $sid $isReader
-		$action    = New-ScheduledTaskAction -Execute $spec.Execute -Argument $spec.Arguments -WorkingDirectory $spec.Directory
-		$principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel $spec.Level
-		Register-ScheduledTask -TaskPath '\' -TaskName $spec.Name -Description $spec.Description -Action $action -Principal $principal | Out-Null
+		$spec = Get-CuppyTaskSpec $root $sid $isReader
+		Register-CuppyWorker $spec $sid $folder
+		$task = $folder.GetTask( $spec.Name )
+
+		if ( $task.Definition.Triggers.Count -ne 0 -or -not $task.Definition.Settings.AllowDemandStart ) {
+			throw 'Each Cuppy task must be available on demand with no independent trigger.'
+		}
 	}
+
+	Set-CuppyStartup 'MsiInstall' (Join-Path $root 'Cuppy.exe')
 }
 
 try {
 	$previous = $null
 
 	foreach ( $product in $products ) {
+		$arguments = Get-CuppyMsiArguments $product.Path ''
+
+		if ( $arguments -isnot [string] -or $arguments -match 'REINSTALL' ) {
+			throw 'A different product must use the normal installation path.'
+		}
+
 		$step = "install-" + $product.Version + "-" + $product.Code
 		Invoke-TestMsi '/i' $product.Path $step
 
@@ -190,6 +212,15 @@ try {
 
 	$icon = Join-Path $root 'assets\Cuppy.ico'
 	$hash = (Get-FileHash -LiteralPath $icon).Hash
+	$rebuild = Join-Path $logs 'same-product.msi'
+	New-CuppyEqualVersionFixture $latest.Path $rebuild $latest.Code $installer
+	$before = $installer.ProductInfo( $latest.Code, 'PackageCode' )
+	$code   = Invoke-CuppyMsiInstall $rebuild (Join-Path $logs 'same-product.log')
+
+	if ( $code -ne 0 -or $before -eq $installer.ProductInfo( $latest.Code, 'PackageCode' ) ) {
+		throw "The setup EXE's MSI command failed to recache a rebuild of the same product ($code)."
+	}
+
 	Remove-Item -LiteralPath $icon
 	Invoke-TestMsi '/fp' $latest.Code 'repair'
 
@@ -201,7 +232,15 @@ try {
 		}
 	}
 
+	if ( (Get-ItemPropertyValue -LiteralPath $run -Name Cuppy) -cne $command ) {
+		throw 'Upgrade or repair lost the single Cuppy startup command.'
+	}
+
 	Invoke-TestMsi '/x' $latest.Code 'uninstall'
+
+	if ( Get-ItemProperty -LiteralPath $run -Name Cuppy -ErrorAction SilentlyContinue ) {
+		throw 'Uninstall left the startup command.'
+	}
 
 	foreach ( $name in $taskNames ) {
 		if ( Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue ) {

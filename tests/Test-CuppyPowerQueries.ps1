@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
 Add-Type -Path (Join-Path $root 'windows\Cuppy.Support.cs') -ReferencedAssemblies System.Drawing
-$type  = [Caffeinated.PowerQueries]
+$type  = [Cuppy.PowerQueries]
 $bind  = [Reflection.BindingFlags]'Static,NonPublic'
 $query = $type.GetMethod( 'Query', $bind )
 $read  = $type.GetMethod( 'Read', $bind )

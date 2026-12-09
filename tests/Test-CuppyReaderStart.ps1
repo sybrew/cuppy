@@ -17,6 +17,6 @@ if ( -not $principal.IsInRole( [Security.Principal.WindowsBuiltInRole]::Administ
 }
 
 # Exercise the same query and parser as the reader without printing process details.
-$raw = [Caffeinated.PowerQueries]::DisplayRequests()
+$raw = [Cuppy.PowerQueries]::DisplayRequests()
 [void] (Get-CuppyDisplayRequests $raw)
 Write-Output 'PASS live display query and DISPLAY section parsing'

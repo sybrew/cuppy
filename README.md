@@ -1,14 +1,16 @@
-# <img src=".github/assets/cuppy.gif" width="48" height="48" align="left" alt=""> Cuppy
+# <img src=".github/assets/cuppy.gif" width="54" height="48" align="left" alt=""> Cuppy
 
 Find out what’s keeping your monitor on. Cuppy puts an espresso cup in the Windows system tray. When a program or driver asks Windows to keep the display awake, the cup starts steaming. Double-click it to see who made the request. Cuppy leaves your power settings and the programs it reports alone.
 
-## Install Cuppy 1.0.0 on Windows
+## Install Cuppy on Windows
 
 You’ll need x64 Windows build 14393 or later, Windows PowerShell 5.1 and an administrator account with User Account Control enabled. Cuppy reads English output from `powercfg`.
 
-1. Run **`Cuppy-1.0.0-windows-x64-setup.exe`** from the Windows account that will use Cuppy and approve the Windows prompt. If you use the portable ZIP, extract it first, then open `Cuppy.exe`.
-2. When setup finishes, the cup is already in the tray and monitoring display requests. Both the tray and its reader start again at sign-in without opening a terminal. Only the reader runs elevated.
+1. Download **`Cuppy-1.0.0-windows-x64-setup.exe`** from [GitHub Releases](https://github.com/sybrew/cuppy/releases). Run it from the Windows account that will use Cuppy and approve the Windows prompt. If you use the portable ZIP, extract it first, then open `Cuppy.exe`.
+2. When setup finishes, the cup is already in the tray and monitoring display requests. Cuppy starts at sign-in without opening a terminal. Only the reader runs elevated.
 3. Double-click the cup near the clock to see any active display blockers. If you don’t see it, open the tray overflow. Use **Set up Cuppy** from Start to repair registration or enable a second account on an MSI installation.
+
+To turn off automatic startup for both the tray and reader, go to **Settings → Apps → Startup** and switch **Cuppy** off. The change takes effect at your next sign-in. You can still open **Cuppy** from Start to run both for the current session.
 
 [Installation, repair and local builds](docs/Windows.md)
 
@@ -26,7 +28,7 @@ Hover over a steaming cup to see how long the display has been held awake. When 
 
 ## Find the program
 
-Double-click the cup, or right-click it and choose **Open Cuppy**. Each entry is an active `DISPLAY` request. You can see the holder, the reason Windows gives and, for a process, its executable path and any matching command lines. Several running processes can share the same executable. When the last request ends, the list clears.
+Double-click the cup, or right-click it and choose **Open Cuppy**. Each entry is an active `DISPLAY` request. You can see the holder, the reason Windows gives and, for a process, its executable path. The tray also shows matching command lines it can read in your Windows session. Several processes can share the same executable, so a matching command line alone doesn’t identify which instance made the request. When the last request ends, the list clears.
 
 ![The Display blockers window shows a video player, the reason for its request, its path and its command line](.github/assets/power-requests.png)
 
@@ -36,11 +38,11 @@ Some programs keep the display lit by repeatedly resetting the idle timer. Windo
 
 ## History and removal
 
-Right-click the cup to see when the last steaming stretch ended. The live request list stays in memory. When a stretch starts or ends, Cuppy updates `%LOCALAPPDATA%\Caffeinated\sessions.json`. It keeps up to 100 completed stretches with their times and the holders present at the start.
+Right-click the cup to see when the last steaming stretch ended. The live request list stays in memory. When a stretch starts or ends, Cuppy updates `%LOCALAPPDATA%\Cuppy\sessions.json`. It keeps up to 100 completed stretches with their times and the holders present at the start.
 
 Close the window to return to the tray. To quit the tray, right-click the cup and choose **Exit**. The reader keeps running. Open **Cuppy** from Start to bring the tray back.
 
-To remove Cuppy, use Windows **Settings → Apps → Installed apps**. Uninstall removes its registered tasks and installed files. Your session history stays in place. [Removal and switching between packages](docs/Windows.md)
+To remove Cuppy, use Windows **Settings → Apps → Installed apps**. Uninstall removes its registered tasks and installed files. Your session history stays in place. [Removal and switching between packages](docs/Windows.md#repair-upgrade-or-remove)
 
 ## License and support
 

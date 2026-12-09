@@ -7,7 +7,7 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-namespace Caffeinated {
+namespace Cuppy {
 	public sealed class DisplayBlocker {
 		public string Kind, Image, Reason;
 		public string[] Commands;

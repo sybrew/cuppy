@@ -89,7 +89,7 @@ internal static class CuppyLauncher {
 	}
 
 	// Run PowerShell without creating a console window.
-	// For sign-in tasks, also make the worker's lifetime match Task Scheduler's
+	// For scheduled tasks, also make the worker's lifetime match Task Scheduler's
 	// launcher. Assign the still-suspended child before it can create any children.
 	private static int RunWorker( string script, string args ) {
 
@@ -184,7 +184,7 @@ internal static class CuppyLauncher {
 	private static int Main( string[] args ) {
 
 		string mode     = args.Length == 0 ? "" : args[0];
-		bool background = mode == "--tray" || mode == "--reader" || mode == "--profile";
+		bool background = mode == "--startup" || mode == "--tray" || mode == "--reader" || mode == "--profile";
 
 		try {
 			var identity = WindowsIdentity.GetCurrent();
@@ -208,6 +208,9 @@ internal static class CuppyLauncher {
 
 				if ( mode == "--open" )
 					return RunWorker( "Cuppy.ps1", " -CuppyWorker -Open" );
+
+				if ( mode == "--startup" )
+					return RunWorker( "Cuppy.ps1", " -CuppyWorker -Startup" );
 
 				if ( mode == "--tray" )
 					return RunWorker( "Cuppy.ps1", " -CuppyWorker" );
